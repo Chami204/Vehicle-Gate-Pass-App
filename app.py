@@ -2402,7 +2402,6 @@ def employee_portal():
             )
             
             duration_minutes = duration_options[duration_label]
-            )
 
             requested_start_dt = (
                 datetime.combine(
