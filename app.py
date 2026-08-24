@@ -2379,30 +2379,29 @@ def employee_portal():
                 ),
             )
 
+            # Expected duration: selectable in 30-minute increments
+            # from 30 minutes up to 24 hours.
             duration_options = {
                 "30 minutes": 30,
-                "1 hour": 60,
-                "1.5 hours": 90,
-                "2 hours": 120,
-                "3 hours": 180,
-                "4 hours": 240,
-                "6 hours": 360,
-                "8 hours": 480,
-                "10 hours": 600,
-                "12 hours": 720,
             }
-
+            
+            for minutes in range(60, 24 * 60 + 1, 30):
+                hours = minutes / 60
+            
+                if hours.is_integer():
+                    label = f"{int(hours)} hours"
+                else:
+                    label = f"{hours:g} hours"
+            
+                duration_options[label] = minutes
+            
             duration_label = st.selectbox(
                 "Expected duration *",
-                list(
-                    duration_options.keys()
-                ),
+                list(duration_options.keys()),
+                key="expected_duration",
             )
-
-            duration_minutes = (
-                duration_options[
-                    duration_label
-                ]
+            
+            duration_minutes = duration_options[duration_label]
             )
 
             requested_start_dt = (
