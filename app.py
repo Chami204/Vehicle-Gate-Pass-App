@@ -1,6 +1,6 @@
 """Vehicle Gate Pass Management System.
 
-Google Sheets stores trip records. Google Drive stores optional odometer photos.
+Google Sheets stores trip records. Google Drive stores required odometer photos.
 Google service-account credentials are read only from Streamlit Secrets.
 No Excel/local data file is created by this application.
 
@@ -393,7 +393,7 @@ def update_request(
     for key, value in updates.items():
 
         if key not in headers:
-            continue
+            raise ValueError(f"Missing GatePasses column: {key}")
 
         col = (
             headers.index(key) + 1
@@ -4232,12 +4232,13 @@ def security_portal():
 
 def select_photo(request_id, stage):
     key = f"odometer_{request_id}_{stage}"
-    method = st.selectbox("Odometer photo (optional)", ["No photo", "Take photo", "Upload photo"], key=key)
+    label = "Starting" if stage == "start" else "Ending"
+    method = st.radio(f"{label} odometer photo (required)", ["Upload photo", "Take photo"],
+                      horizontal=True, key=key)
     if method == "Take photo":
-        return st.camera_input("Photograph the odometer", key=key + "_camera")
-    if method == "Upload photo":
-        return st.file_uploader("Choose an odometer photo", type=["jpg", "jpeg", "png"], key=key + "_file")
-    return None
+        return st.camera_input(f"Take the {label.lower()} odometer photo", key=key + "_camera")
+    return st.file_uploader(f"Choose the {label.lower()} odometer photo",
+                            type=["jpg", "jpeg", "png"], key=key + "_file")
 
 
 def photo_setting(name):
@@ -4274,8 +4275,8 @@ def photo_configuration_status():
 
 
 def photo_update(row, stage, mileage, photo):
-    if photo is None:
-        return {}
+    if photo is None or not photo.getvalue():
+        raise ValueError(f"Add the {stage} odometer photo before submitting.")
     travel_date = parse_date(row["travel_date"])
     folders = [str(row["driver_name"] or row["driver_username"]),
                travel_date.isoformat() if travel_date else str(row["travel_date"]),
@@ -4305,7 +4306,9 @@ def photo_update(row, stage, mileage, photo):
             raise ValueError("This running app found neither an Apps Script URL nor a Drive folder ID. Check Administration → Photo upload settings.")
         file_id = store_photo(drive_files(get_credentials()), root, folders,
                               row["request_id"], stage, mileage, data)
-    return {stage + "_photo_id": file_id}
+    if not isinstance(file_id, str) or not file_id.strip():
+        raise ValueError("Drive did not confirm the upload. Please retry.")
+    return {stage + "_photo_id": file_id.strip()}
 
 
 def show_reading(row, stage):
@@ -4322,7 +4325,7 @@ def show_reading(row, stage):
             st.error("Could not load the photo. Check the shared drive connection and folder access.")
 
 
-def odometer_history(records):
+def odometer_history(records, allow_missing_end_upload=False):
     records = records[records["start_mileage"].astype(str).str.strip() != ""]
     if records.empty:
         return
@@ -4336,6 +4339,23 @@ def odometer_history(records):
         with st.expander(f"{trip['request_id']} · {trip['vehicle_number']}"):
             show_reading(trip, "start")
             show_reading(trip, "end")
+            if (allow_missing_end_upload and trip["status"] in ("Pending Security Verification", "Completed")
+                    and str(trip.get("end_mileage", "")).strip() and not trip.get("end_photo_id", "")):
+                st.info("This trip has an ending mileage reading but no ending photo.")
+                photo = select_photo(trip["request_id"], "end")
+                if st.button("Save missing ending photo", disabled=photo is None,
+                             key=f"repair_end_{trip['request_id']}"):
+                    try:
+                        with st.spinner("Saving ending photo to Google Drive…"):
+                            attachment = photo_update(trip, "end", float(trip["end_mileage"]), photo)
+                            update_request(trip["request_id"], attachment)
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    except Exception:
+                        st.error("Could not finish saving the ending photo. Retry with the same photo.")
+                    else:
+                        st.rerun()
+
 
 
 def driver_portal():
@@ -4369,7 +4389,8 @@ def driver_portal():
 
         return
 
-    odometer_history(dataframe[dataframe["driver_username"].astype(str).str.strip() == username])
+    odometer_history(dataframe[dataframe["driver_username"].astype(str).str.strip() == username],
+                     allow_missing_end_upload=True)
 
     assigned = dataframe[
         (
@@ -4467,7 +4488,8 @@ def driver_portal():
                 photo = select_photo(request_id, "start")
 
                 if st.button(
-                    "Submit Starting Mileage",
+                    "Save starting mileage and photo",
+                    disabled=photo is None,
                     key=f"start_trip_{request_id}",
                 ):
 
@@ -4480,7 +4502,8 @@ def driver_portal():
                     else:
 
                         try:
-                            attachment = photo_update(row, "start", start_mileage, photo)
+                            with st.spinner("Saving odometer photo to Google Drive…"):
+                                attachment = photo_update(row, "start", start_mileage, photo)
                         except ValueError as exc:
                             st.error(str(exc))
                             continue
@@ -4565,7 +4588,8 @@ def driver_portal():
                 photo = select_photo(request_id, "end")
 
                 if st.button(
-                    "Complete Trip",
+                    "Save ending photo and complete trip",
+                    disabled=photo is None,
                     key=f"complete_trip_{request_id}",
                 ):
 
@@ -4584,7 +4608,8 @@ def driver_portal():
                         )
 
                         try:
-                            attachment = photo_update(row, "end", end_mileage, photo)
+                            with st.spinner("Saving odometer photo to Google Drive…"):
+                                attachment = photo_update(row, "end", end_mileage, photo)
                         except ValueError as exc:
                             st.error(str(exc))
                             continue
