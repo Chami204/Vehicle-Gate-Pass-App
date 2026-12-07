@@ -1,6 +1,6 @@
 """Vehicle Gate Pass Management System.
 
-Google Sheets is the only application data store.
+Google Sheets stores trip records. Google Drive stores optional odometer photos.
 Google service-account credentials are read only from Streamlit Secrets.
 No Excel/local data file is created by this application.
 
@@ -9,6 +9,8 @@ requisitioner clicks "Check Status". No email is sent to the
 requisitioner for vehicle arrival/availability status.
 """
 
+from odometer_photos import drive_files, prepare_photo, store_photo
+from pathlib import Path
 import streamlit as st
 import gspread
 from google.oauth2.service_account import Credentials
@@ -22,9 +24,13 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
 
+ASSETS = Path(__file__).resolve().parent / "assets"
+LOGO = next((ASSETS / name for name in ("logo.png", "logo.jpg", "logo.jpeg", "logo.webp")
+             if (ASSETS / name).is_file()), None)
+
 st.set_page_config(
     page_title="Vehicle Gate Pass",
-    page_icon="🚐",
+    page_icon=str(LOGO) if LOGO else "🚐",
     layout="wide",
 )
 
@@ -104,6 +110,8 @@ SHEET_HEADERS = {
         "security_verified_by",
         "security_verified_at",
         "rejection_reason",
+        "start_photo_id",
+        "end_photo_id",
     ],
 
     "ApprovalAudit": [
@@ -145,7 +153,7 @@ ROLES = [
 # ============================================================
 
 @st.cache_resource
-def get_google_client():
+def get_credentials():
 
     required = [
         "type",
@@ -160,10 +168,11 @@ def get_google_client():
         "client_x509_cert_url",
     ]
 
+    source = st.secrets if "private_key" in st.secrets else st.secrets.get("google_service_account", {})
     missing = [
         key
         for key in required
-        if key not in st.secrets
+        if key not in source
     ]
 
     if missing:
@@ -173,7 +182,7 @@ def get_google_client():
         )
 
     info = {
-        key: st.secrets[key]
+        key: source[key]
         for key in required
     }
 
@@ -181,9 +190,9 @@ def get_google_client():
         info["client_id"]
     )
 
-    if "universe_domain" in st.secrets:
+    if "universe_domain" in source:
         info["universe_domain"] = (
-            st.secrets["universe_domain"]
+            source["universe_domain"]
         )
 
     credentials = Credentials.from_service_account_info(
@@ -191,7 +200,12 @@ def get_google_client():
         scopes=SCOPES,
     )
 
-    return gspread.authorize(credentials)
+    return credentials
+
+
+@st.cache_resource
+def get_google_client():
+    return gspread.authorize(get_credentials())
 
 
 @st.cache_resource
@@ -286,18 +300,17 @@ def get_or_create_worksheet(name):
 
         return worksheet
 
-    try:
-        current_headers = worksheet.row_values(1)
-
-    except Exception:
-        current_headers = []
-
+    current_headers = worksheet.row_values(1)
     if not current_headers:
-
-        worksheet.append_row(
-            SHEET_HEADERS[name],
-            value_input_option="USER_ENTERED",
-        )
+        worksheet.append_row(SHEET_HEADERS[name], value_input_option="RAW")
+    elif name == "GatePasses":
+        missing = [key for key in ("start_photo_id", "end_photo_id") if key not in current_headers]
+        if missing:
+            width = len(current_headers) + len(missing)
+            if width > worksheet.col_count:
+                worksheet.add_cols(width - worksheet.col_count)
+            cell = gspread.utils.rowcol_to_a1(1, len(current_headers) + 1)
+            worksheet.update(range_name=cell, values=[missing])
 
     return worksheet
 
@@ -332,7 +345,7 @@ def append_row(
 
     worksheet = get_or_create_worksheet(name)
 
-    headers = SHEET_HEADERS[name]
+    headers = worksheet.row_values(1)
 
     _api_call_with_backoff(
         lambda: worksheet.append_row(
@@ -359,56 +372,10 @@ def update_request(
         "GatePasses"
     )
 
-    headers = SHEET_HEADERS[
-        "GatePasses"
-    ]
-
-    records = read_sheet(
-        "GatePasses"
-    )
-
-    target_row = None
-
-    if (
-        not records.empty
-        and "request_id" in records.columns
-    ):
-
-        matches = records.index[
-            records["request_id"]
-            .astype(str)
-            .str.strip()
-            == str(request_id).strip()
-        ].tolist()
-
-        if matches:
-            target_row = (
-                matches[0] + 2
-            )
-
-    if target_row is None:
-
-        read_sheet.clear()
-
-        for row_number, record in enumerate(
-            _api_call_with_backoff(
-                worksheet.get_all_records
-            ),
-            start=2,
-        ):
-
-            if (
-                str(
-                    record.get(
-                        "request_id",
-                        "",
-                    )
-                ).strip()
-                == str(request_id).strip()
-            ):
-
-                target_row = row_number
-                break
+    headers = worksheet.row_values(1)
+    request_ids = worksheet.col_values(headers.index("request_id") + 1)
+    target_row = next((index for index, value in enumerate(request_ids[1:], 2)
+                       if str(value).strip() == str(request_id).strip()), None)
 
     if target_row is None:
 
@@ -4114,6 +4081,8 @@ def security_portal():
                     f"{row.get('start_mileage', '')} km"
                 )
 
+                show_reading(row, "start")
+
                 mileage_remarks = st.text_input(
                     "Starting mileage verification remarks",
                     key=f"start_mileage_remarks_{request_id}",
@@ -4210,6 +4179,9 @@ def security_portal():
                     f"{row.get('distance_km', '')} km"
                 )
 
+                show_reading(row, "start")
+                show_reading(row, "end")
+
                 remarks = st.text_input(
                     "Verification remarks",
                     key=f"security_verify_reason_{request_id}",
@@ -4253,6 +4225,62 @@ def security_portal():
 # DRIVER
 # ============================================================
 
+def select_photo(request_id, stage):
+    key = f"odometer_{request_id}_{stage}"
+    method = st.selectbox("Odometer photo (optional)", ["No photo", "Take photo", "Upload photo"], key=key)
+    if method == "Take photo":
+        return st.camera_input("Photograph the odometer", key=key + "_camera")
+    if method == "Upload photo":
+        return st.file_uploader("Choose an odometer photo", type=["jpg", "jpeg", "png"], key=key + "_file")
+    return None
+
+
+def photo_update(row, stage, mileage, photo):
+    if photo is None:
+        return {}
+    root = str(st.secrets.get("odometer_folder_id", "")).strip()
+    if not root:
+        raise ValueError("Ask the administrator to set odometer_folder_id before uploading photos.")
+    travel_date = parse_date(row["travel_date"])
+    folders = [str(row["driver_name"] or row["driver_username"]),
+               travel_date.isoformat() if travel_date else str(row["travel_date"]),
+               str(row["requisitioner_name"])]
+    data = prepare_photo(photo.getvalue())
+    file_id = store_photo(drive_files(get_credentials()), root, folders,
+                          row["request_id"], stage, mileage, data)
+    return {stage + "_photo_id": file_id}
+
+
+def show_reading(row, stage):
+    mileage = row.get(stage + "_mileage", "")
+    if str(mileage).strip():
+        st.write(f"{stage.title()} odometer: {mileage} km")
+    file_id = row.get(stage + "_photo_id", "")
+    if file_id and st.checkbox(f"View {stage} photo", key=f"view_{row['request_id']}_{stage}"):
+        try:
+            data = drive_files(get_credentials()).get_media(
+                fileId=str(file_id), supportsAllDrives=True).execute()
+            st.image(data, caption=f"{stage.title()} odometer · {row['request_id']}")
+        except Exception:
+            st.error("Could not load the photo. Check the shared drive connection and folder access.")
+
+
+def odometer_history(records):
+    records = records[records["start_mileage"].astype(str).str.strip() != ""]
+    if records.empty:
+        return
+    st.subheader("Odometer history")
+    for column, label in [("driver_name", "Driver"), ("travel_date", "Travel date"),
+                          ("requisitioner_name", "Requisitioner")]:
+        options = sorted(records[column].unique(), key=str, reverse=column == "travel_date")
+        value = st.selectbox(label, options, key="history_" + column)
+        records = records[records[column] == value]
+    for _, trip in records.iterrows():
+        with st.expander(f"{trip['request_id']} · {trip['vehicle_number']}"):
+            show_reading(trip, "start")
+            show_reading(trip, "end")
+
+
 def driver_portal():
 
     username = st.session_state.get(
@@ -4283,6 +4311,8 @@ def driver_portal():
         )
 
         return
+
+    odometer_history(dataframe[dataframe["driver_username"].astype(str).str.strip() == username])
 
     assigned = dataframe[
         (
@@ -4377,6 +4407,8 @@ def driver_portal():
                     key=f"start_mileage_{request_id}",
                 )
 
+                photo = select_photo(request_id, "start")
+
                 if st.button(
                     "Submit Starting Mileage",
                     key=f"start_trip_{request_id}",
@@ -4390,9 +4422,19 @@ def driver_portal():
 
                     else:
 
+                        try:
+                            attachment = photo_update(row, "start", start_mileage, photo)
+                        except ValueError as exc:
+                            st.error(str(exc))
+                            continue
+                        except Exception:
+                            st.error("Photo upload failed. Check the shared drive connection and try again.")
+                            continue
+
                         update_request(
                             request_id,
                             {
+                                **attachment,
                                 "status":
                                     "Pending Security Start Mileage Verification",
 
@@ -4463,6 +4505,8 @@ def driver_portal():
                     key=f"end_mileage_{request_id}",
                 )
 
+                photo = select_photo(request_id, "end")
+
                 if st.button(
                     "Complete Trip",
                     key=f"complete_trip_{request_id}",
@@ -4482,9 +4526,19 @@ def driver_portal():
                             - start_value
                         )
 
+                        try:
+                            attachment = photo_update(row, "end", end_mileage, photo)
+                        except ValueError as exc:
+                            st.error(str(exc))
+                            continue
+                        except Exception:
+                            st.error("Photo upload failed. Check the shared drive connection and try again.")
+                            continue
+
                         update_request(
                             request_id,
                             {
+                                **attachment,
                                 "status":
                                     "Pending Security Verification",
 
@@ -4561,6 +4615,8 @@ def admin_portal():
         )
 
         return
+
+    odometer_history(dataframe)
 
     st.metric(
         "Total Requests",
@@ -4793,6 +4849,10 @@ def admin_portal():
 # ============================================================
 
 def main():
+    mobile_css = (ASSETS / "mobile.css").read_text(encoding="utf-8")
+    st.markdown(f"<style>{mobile_css}</style>", unsafe_allow_html=True)
+    if LOGO:
+        st.image(str(LOGO), width=260)
 
     st.title(
         "🚐 Vehicle Gate Pass Management System"
