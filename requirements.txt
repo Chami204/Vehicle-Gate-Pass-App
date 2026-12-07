@@ -3,3 +3,6 @@ pandas
 gspread
 google-auth
 openpyxl
+
+google-api-python-client>=2,<3
+Pillow>=9.1
