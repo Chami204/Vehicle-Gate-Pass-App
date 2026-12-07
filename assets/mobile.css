@@ -1,0 +1,36 @@
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] {
+    padding-inline: 1rem;
+  }
+
+  [data-testid="stMain"] h1 {
+    font-size: 1.75rem;
+    line-height: 1.2;
+  }
+
+  [data-testid="stHorizontalBlock"] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  [data-testid="stColumn"] {
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .stButton button, .stDownloadButton button {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  [data-testid="stMain"] input,
+  [data-testid="stMain"] textarea {
+    font-size: 16px;
+  }
+
+  [data-testid="stCameraInput"] video, [data-testid="stImage"] img {
+    max-width: 100%;
+    height: auto;
+  }
+}
