@@ -13,6 +13,8 @@ from odometer_photos import drive_files, prepare_photo, store_photo
 import base64
 import re
 import requests
+import os
+from collections.abc import Mapping
 from pathlib import Path
 import streamlit as st
 import gspread
@@ -4238,6 +4240,39 @@ def select_photo(request_id, stage):
     return None
 
 
+def photo_setting(name):
+    """Resolve one named setting without exposing any credential values."""
+    def matches(mapping):
+        return [v.strip() for k, v in mapping.items()
+                if isinstance(v, str) and str(k).strip().casefold() == name and v.strip()]
+
+    secrets = st.secrets.to_dict()
+    values = matches(secrets)
+    if not values:
+        sections = [v for v in secrets.values() if isinstance(v, Mapping)]
+        while sections:
+            section = sections.pop()
+            values.extend(matches(section))
+            sections.extend(v for v in section.values() if isinstance(v, Mapping))
+    if not values:
+        values = matches(os.environ)
+    if len(set(values)) > 1:
+        raise ValueError(f"Conflicting entries for {name}. Keep one value in Streamlit Secrets.")
+    return values[0] if values else ""
+
+
+def photo_configuration_status():
+    with st.expander("Photo upload settings"):
+        for name in ("odometer_script_url", "odometer_upload_key", "odometer_folder_id"):
+            try:
+                status = "Found" if photo_setting(name) else "Missing or blank"
+            except ValueError:
+                status = "Conflicting entries"
+            st.text(f"{name}: {status}")
+        st.caption("Apps Script uploads use the URL and upload key. "
+                   "The folder ID for that mode belongs in Apps Script properties.")
+
+
 def photo_update(row, stage, mileage, photo):
     if photo is None:
         return {}
@@ -4246,9 +4281,9 @@ def photo_update(row, stage, mileage, photo):
                travel_date.isoformat() if travel_date else str(row["travel_date"]),
                str(row["requisitioner_name"])]
     data = prepare_photo(photo.getvalue())
-    url = str(st.secrets.get("odometer_script_url", "")).strip()
+    url = photo_setting("odometer_script_url")
     if url:
-        key = str(st.secrets.get("odometer_upload_key", "")).strip()
+        key = photo_setting("odometer_upload_key")
         if len(key) < 32 or not re.fullmatch(r"https://script\.google\.com/macros/s/[\w-]+/exec", url):
             raise ValueError("Check odometer_script_url and odometer_upload_key in Streamlit Secrets.")
         response = requests.post(url, timeout=(10, 90), json={
@@ -4265,9 +4300,9 @@ def photo_update(row, stage, mileage, photo):
             raise ValueError(result.get("error", "Google Apps Script did not return a photo ID."))
         file_id = result["fileId"]
     else:
-        root = str(st.secrets.get("odometer_folder_id", "")).strip()
+        root = photo_setting("odometer_folder_id")
         if not root:
-            raise ValueError("Configure odometer_script_url or odometer_folder_id before uploading photos.")
+            raise ValueError("This running app found neither an Apps Script URL nor a Drive folder ID. Check Administration → Photo upload settings.")
         file_id = store_photo(drive_files(get_credentials()), root, folders,
                               row["request_id"], stage, mileage, data)
     return {stage + "_photo_id": file_id}
@@ -4627,6 +4662,8 @@ def admin_portal():
     st.header(
         "⚙️ Administration"
     )
+
+    photo_configuration_status()
 
     dataframe = get_gatepasses()
 
