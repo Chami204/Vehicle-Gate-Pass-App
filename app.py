@@ -10,6 +10,9 @@ requisitioner for vehicle arrival/availability status.
 """
 
 from odometer_photos import drive_files, prepare_photo, store_photo
+import base64
+import re
+import requests
 from pathlib import Path
 import streamlit as st
 import gspread
@@ -4238,16 +4241,35 @@ def select_photo(request_id, stage):
 def photo_update(row, stage, mileage, photo):
     if photo is None:
         return {}
-    root = str(st.secrets.get("odometer_folder_id", "")).strip()
-    if not root:
-        raise ValueError("Ask the administrator to set odometer_folder_id before uploading photos.")
     travel_date = parse_date(row["travel_date"])
     folders = [str(row["driver_name"] or row["driver_username"]),
                travel_date.isoformat() if travel_date else str(row["travel_date"]),
                str(row["requisitioner_name"])]
     data = prepare_photo(photo.getvalue())
-    file_id = store_photo(drive_files(get_credentials()), root, folders,
-                          row["request_id"], stage, mileage, data)
+    url = str(st.secrets.get("odometer_script_url", "")).strip()
+    if url:
+        key = str(st.secrets.get("odometer_upload_key", "")).strip()
+        if len(key) < 32 or not re.fullmatch(r"https://script\.google\.com/macros/s/[\w-]+/exec", url):
+            raise ValueError("Check odometer_script_url and odometer_upload_key in Streamlit Secrets.")
+        response = requests.post(url, timeout=(10, 90), json={
+            "key": key, "driver": folders[0], "date": folders[1], "requisitioner": folders[2],
+            "requestId": str(row["request_id"]), "stage": stage, "mileage": float(mileage),
+            "photo": base64.b64encode(data).decode("ascii"),
+        })
+        response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError:
+            raise ValueError("Check the Apps Script deployment URL and access setting.") from None
+        if not result.get("fileId"):
+            raise ValueError(result.get("error", "Google Apps Script did not return a photo ID."))
+        file_id = result["fileId"]
+    else:
+        root = str(st.secrets.get("odometer_folder_id", "")).strip()
+        if not root:
+            raise ValueError("Configure odometer_script_url or odometer_folder_id before uploading photos.")
+        file_id = store_photo(drive_files(get_credentials()), root, folders,
+                              row["request_id"], stage, mileage, data)
     return {stage + "_photo_id": file_id}
 
 
