@@ -117,6 +117,8 @@ SHEET_HEADERS = {
         "rejection_reason",
         "start_photo_id",
         "end_photo_id",
+        "requisitioner_email",
+        "plant",
     ],
 
     "ApprovalAudit": [
@@ -309,7 +311,7 @@ def get_or_create_worksheet(name):
     if not current_headers:
         worksheet.append_row(SHEET_HEADERS[name], value_input_option="RAW")
     elif name == "GatePasses":
-        missing = [key for key in ("start_photo_id", "end_photo_id") if key not in current_headers]
+        missing = [key for key in ("start_photo_id", "end_photo_id", "requisitioner_email", "plant") if key not in current_headers]
         if missing:
             width = len(current_headers) + len(missing)
             if width > worksheet.col_count:
@@ -1632,6 +1634,42 @@ def login_portal(role):
 # EMPLOYEE / REQUISITIONER
 # ============================================================
 
+def company_email(value):
+    address = str(value).strip().lower()
+    local, separator, domain = address.partition("@")
+    if (separator and domain == "alumexgroup.com" and len(local) <= 64
+            and re.fullmatch(r"[a-z0-9_][a-z0-9_+.'-]*", local)
+            and not local.endswith(".") and ".." not in local):
+        return address
+    return ""
+
+
+def requisitioner_login():
+    st.subheader("Requisitioner email login")
+    with st.form("requisitioner_login_form"):
+        email = st.text_input("Company email", placeholder="name@alumexgroup.com")
+        submitted = st.form_submit_button("Continue to vehicle requests")
+    if submitted:
+        address = company_email(email)
+        if not address:
+            st.error("Enter an email address ending in @alumexgroup.com.")
+            return
+        st.session_state.update(logged_in=True, role="Employee / Requisitioner",
+                                username=address, requisitioner_email=address)
+        st.rerun()
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_plants():
+    # Plants is a single column of values starting at A1, without a header.
+    try:
+        sheet = get_spreadsheet().worksheet("Plants")
+    except gspread.WorksheetNotFound:
+        return []
+    values = _api_call_with_backoff(lambda: sheet.col_values(1))
+    return list(dict.fromkeys(v.strip() for v in values if v.strip()))
+
+
 def _store_pending_request(
     draft
 ):
@@ -1761,6 +1799,15 @@ def _transfer_pending_request():
     if not draft:
         return False
 
+    email = company_email(st.session_state.get("requisitioner_email", ""))
+    if (not email or st.session_state.get("role") != "Employee / Requisitioner"
+            or not st.session_state.get("logged_in")
+            or email != draft["row"].get("requisitioner_email")
+            or not draft["row"].get("plant")):
+        _clear_pending_request()
+        st.error("Sign in with your company email and prepare a new request with a plant.")
+        return False
+
     if st.session_state.get(
         "_vehicle_transfer_in_progress",
         False,
@@ -1785,99 +1832,106 @@ def _transfer_pending_request():
             draft["row"],
         )
 
-        manager_username = str(
-            draft["row"].get(
-                "manager_username",
-                "",
-            )
-        ).strip()
-
-        manager_email = (
-            get_manager_email_by_username(
-                manager_username
-            )
+        # Once saved, notification failures must never resubmit the gate pass.
+        _clear_pending_request()
+        st.session_state.pop("transfer_from_reminder", None)
+        tracking = draft["request_id"]
+        email_sent = send_email(
+            subject=f"Vehicle request received – {tracking}",
+            body=(f"Your vehicle request has been submitted.\n\nTracking number: {tracking}\n"
+                  f"Plant: {draft['row']['plant']}\nTravel date: {draft['travel_date']}\n\n"
+                  "Enter this number in Check Gate Pass Status to follow your request."),
+            recipient=email,
         )
+        st.session_state["request_receipt"] = (tracking, email_sent)
+        try:
+            manager_username = str(
+                draft["row"].get(
+                    "manager_username",
+                    "",
+                )
+            ).strip()
 
-        if manager_email:
-
-            email_sent = send_email(
-                subject=(
-                    f"Vehicle Request Awaiting Approval - "
-                    f"{draft['request_id']}"
-                ),
-
-                body=(
-                    "A new vehicle request has been submitted "
-                    "and is awaiting Department Manager approval.\n\n"
-
-                    f"Request ID: {draft['request_id']}\n"
-                    f"Employee: "
-                    f"{draft['row'].get('requisitioner_name', '')}\n"
-                    f"Department: "
-                    f"{draft['row'].get('department', '')}\n"
-                    f"Manager Username: {manager_username}\n\n"
-
-                    f"Destination: "
-                    f"{draft['row'].get('destination', '')}\n"
-                    f"Purpose: "
-                    f"{draft['row'].get('purpose', '')}\n\n"
-
-                    f"Travel Date: "
-                    f"{draft['row'].get('travel_date', '')}\n"
-                    f"Required Time: "
-                    f"{draft['row'].get('start_time', '')} - "
-                    f"{draft['row'].get('end_time', '')}\n"
-                    f"Duration: "
-                    f"{draft['row'].get('duration_minutes', '')} minutes\n\n"
-
-                    "Please log in to the Vehicle Gate Pass "
-                    "Management System and review this request."
-                ),
-
-                recipient=manager_email,
+            manager_email = (
+                get_manager_email_by_username(
+                    manager_username
+                )
             )
 
-            if email_sent:
+            if manager_email:
 
-                st.success(
-                    f"Email sent successfully to Department Manager: "
-                    f"{manager_email}"
+                email_sent = send_email(
+                    subject=(
+                        f"Vehicle Request Awaiting Approval - "
+                        f"{draft['request_id']}"
+                    ),
+
+                    body=(
+                        "A new vehicle request has been submitted "
+                        "and is awaiting Department Manager approval.\n\n"
+
+                        f"Request ID: {draft['request_id']}\n"
+                        f"Employee: "
+                        f"{draft['row'].get('requisitioner_name', '')}\n"
+                        f"Department: "
+                        f"{draft['row'].get('department', '')}\n"
+                        f"Manager Username: {manager_username}\n\n"
+
+                        f"Destination: "
+                        f"{draft['row'].get('destination', '')}\n"
+                        f"Purpose: "
+                        f"{draft['row'].get('purpose', '')}\n\n"
+
+                        f"Travel Date: "
+                        f"{draft['row'].get('travel_date', '')}\n"
+                        f"Required Time: "
+                        f"{draft['row'].get('start_time', '')} - "
+                        f"{draft['row'].get('end_time', '')}\n"
+                        f"Duration: "
+                        f"{draft['row'].get('duration_minutes', '')} minutes\n\n"
+
+                        "Please log in to the Vehicle Gate Pass "
+                        "Management System and review this request."
+                    ),
+
+                    recipient=manager_email,
                 )
+
+                if email_sent:
+
+                    st.success(
+                        f"Email sent successfully to Department Manager: "
+                        f"{manager_email}"
+                    )
+
+                else:
+
+                    st.warning(
+                        "Request was saved, but the email to the "
+                        "Department Manager could not be sent."
+                    )
 
             else:
 
                 st.warning(
-                    "Request was saved, but the email to the "
-                    "Department Manager could not be sent."
+                    f"Request was saved, but no email address was found "
+                    f"for Department Manager '{manager_username}'. "
+                    f"Please check the Departments sheet."
                 )
 
-        else:
-
-            st.warning(
-                f"Request was saved, but no email address was found "
-                f"for Department Manager '{manager_username}'. "
-                f"Please check the Departments sheet."
+            audit(
+                draft["request_id"],
+                email,
+                "Employee / Requisitioner",
+                "Request Submitted",
+                "Vehicle will be allocated after Department Manager approval.",
             )
 
-        audit(
-            draft["request_id"],
-            "employee",
-            "Employee / Requisitioner",
-            "Request Submitted",
-            "Vehicle will be allocated after Department Manager approval.",
-        )
-
-        _clear_pending_request()
-
-        st.session_state.pop(
-            "transfer_from_reminder",
-            None,
-        )
-
-        st.session_state.pop(
-            "transfer_reminder_snooze_until",
-            None,
-        )
+        except Exception:
+            st.session_state["request_followup_warning"] = (
+                "The request was saved, but a manager notification or audit step failed. "
+                "Please give the tracking number to your administrator."
+            )
 
         return True
 
@@ -2229,6 +2283,24 @@ def requisitioner_status_checker():
 
 def employee_portal():
 
+    email = company_email(st.session_state.get("requisitioner_email", ""))
+    if not (email and st.session_state.get("logged_in")
+            and st.session_state.get("role") == "Employee / Requisitioner"):
+        requisitioner_login()
+        return
+
+    receipt = st.session_state.get("request_receipt")
+    if receipt:
+        tracking, sent = receipt
+        st.success(f"Last submitted request · Tracking number: {tracking}")
+        if sent:
+            st.caption(f"Tracking email sent to {email}.")
+        else:
+            st.warning("Your request was saved, but the tracking email could not be sent. Keep the number above.")
+    followup_warning = st.session_state.pop("request_followup_warning", "")
+    if followup_warning:
+        st.warning(followup_warning)
+
     st.header(
         "🚐 Vehicle Requisition"
     )
@@ -2304,6 +2376,11 @@ def employee_portal():
         ]
     )
 
+    plants = get_plants()
+    if not plants:
+        st.warning("Add at least one plant in the Plants sheet, starting in cell A1.")
+        return
+
     with st.form(
         "vehicle_request_form"
     ):
@@ -2315,6 +2392,8 @@ def employee_portal():
             requisitioner = st.text_input(
                 "Requisitioner Name *"
             )
+
+            plant = st.selectbox("Plant *", plants, index=None, placeholder="Select your plant")
 
             department = st.selectbox(
                 "Department *",
@@ -2425,7 +2504,8 @@ def employee_portal():
     if prepared:
 
         if (
-            not requisitioner.strip()
+            not plant
+            or not requisitioner.strip()
             or not destination.strip()
             or not purpose.strip()
         ):
@@ -2486,6 +2566,9 @@ def employee_portal():
 
             "requisitioner_name":
                 requisitioner.strip(),
+
+            "requisitioner_email": email,
+            "plant": plant,
 
             "department":
                 department,
@@ -2649,6 +2732,9 @@ def employee_portal():
                     draft["row"][
                         "requisitioner_name"
                     ],
+
+                "Plant": draft["row"].get("plant", ""),
+                "Email": draft["row"].get("requisitioner_email", ""),
 
                 "Department":
                     draft["row"][
