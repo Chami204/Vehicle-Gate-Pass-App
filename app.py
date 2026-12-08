@@ -1652,7 +1652,7 @@ def requisitioner_login():
     if submitted:
         address = company_email(email)
         if not address:
-            st.error("Your email address is not valid. This is for company use only")
+            st.error("Your email address is not valid. This is for company use only.")
             return
         st.session_state.update(logged_in=True, role="Employee / Requisitioner",
                                 username=address, requisitioner_email=address)
