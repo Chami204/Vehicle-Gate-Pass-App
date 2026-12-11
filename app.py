@@ -25,6 +25,8 @@ import uuid
 import time as time_module
 from zoneinfo import ZoneInfo
 import smtplib
+from concurrent.futures import ThreadPoolExecutor
+from threading import RLock
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
@@ -240,7 +242,10 @@ def get_spreadsheet():
         or SHEET_NAME
     )
 
-    return client.open(sheet_name)
+    matches = client.openall(title=sheet_name)
+    if len(matches) != 1:
+        raise ValueError("Set google_sheet_id in Streamlit Secrets to identify the correct spreadsheet.")
+    return matches[0]
 
 
 def _api_call_with_backoff(
@@ -330,65 +335,164 @@ READ_CACHE_TTL = 60
     show_spinner=False,
 )
 def read_sheet(name):
+    sheet = get_or_create_worksheet(name)
+    if name != "GatePasses":
+        return pd.DataFrame(_api_call_with_backoff(sheet.get_all_records))
 
-    worksheet = get_or_create_worksheet(name)
+    # Older Sheets appends can start far to the right of the real headers.
+    rows = _api_call_with_backoff(sheet.get)
+    headers = rows[0]
+    records = []
+    for values in rows[1:]:
+        offset = shifted_start(headers, values)
+        if offset:
+            values = values[offset:]
+        if any(values):
+            records.append({key: values[i] if i < len(values) else ""
+                            for i, key in enumerate(headers)})
+    return pd.DataFrame(records, columns=headers)
 
-    return pd.DataFrame(
-        _api_call_with_backoff(
-            worksheet.get_all_records
-        )
-    )
+
+def shifted_start(headers, values):
+    """Recognise only whole, displaced records with the original column order."""
+    if not values or values[0] != "" or headers != SHEET_HEADERS["GatePasses"]:
+        return 0
+    start = next((i for i, value in enumerate(values) if value != ""), 0)
+    if not start or not re.fullmatch(r"VGP-\d{8}-[A-F0-9]{6}", str(values[start])):
+        return 0
+    record = list(values[start:])
+    while record and record[-1] == "":
+        record.pop()
+    if len(record) < 16 or len(record) > len(headers) or not record[1] or not record[15]:
+        return 0
+    if any(str(value).startswith("=") for value in record):
+        return 0
+    return start
+
+
+@st.cache_resource
+def sheet_write_lock():
+    return RLock()
+
+
+def review_shifted_rows():
+    with st.expander("Check for misplaced Google Sheets rows"):
+        st.caption("Scan GatePasses for older requests that start to the right of column A. "
+                   "Make a copy of the spreadsheet before repairing. Pause other edits during repair.")
+        if st.button("Scan GatePasses"):
+            st.session_state["repair_preview"] = scan_shifted_rows()
+        preview = st.session_state.get("repair_preview")
+        if preview is None:
+            return
+        if not preview:
+            st.info("No matching displaced rows found.")
+            return
+        for number, offset, request_id in preview:
+            cell = gspread.utils.rowcol_to_a1(number, offset + 1)
+            st.write(f"{request_id} · {cell} → A{number}")
+        if st.button("Align these rows to column A"):
+            with sheet_write_lock():
+                if scan_shifted_rows() != preview:
+                    st.session_state.pop("repair_preview", None)
+                    st.warning("The rows changed. Scan again before repairing.")
+                    return
+                sheet = get_or_create_worksheet("GatePasses")
+                # Remove only the verified blank prefix of each row, preserving
+                # cell types and number formats, even when the ranges overlap.
+                changes = [{"deleteRange": {"shiftDimension": "COLUMNS", "range": {
+                    "sheetId": sheet.id, "startRowIndex": number - 1, "endRowIndex": number,
+                    "startColumnIndex": 0, "endColumnIndex": offset
+                }}} for number, offset, _ in preview]
+                get_spreadsheet().batch_update({"requests": changes})
+                read_sheet.clear("GatePasses")
+                st.session_state.pop("repair_preview", None)
+                st.success(f"Aligned {len(changes)} rows. Scan again to verify.")
+
+
+def scan_shifted_rows():
+    sheet = get_or_create_worksheet("GatePasses")
+    # FORMULA exposes even formulas whose displayed result is blank.
+    rows = sheet.get(value_render_option="FORMULA")
+    result = []
+    for number, values in enumerate(rows[1:], 2):
+        offset = shifted_start(rows[0], values)
+        if offset:
+            result.append((number, offset, values[offset]))
+    return result
 
 
 def invalidate_data_cache():
-
     read_sheet.clear()
+    get_plants.clear()
+    sheet_layout.clear()
 
 
-def append_row(
-    name,
-    row_dict,
-):
-
-    worksheet = get_or_create_worksheet(name)
-
-    headers = worksheet.row_values(1)
-
-    _api_call_with_backoff(
-        lambda: worksheet.append_row(
-            [
-                row_dict.get(
-                    header,
-                    "",
-                )
-                for header in headers
-            ],
-            value_input_option="USER_ENTERED",
-        )
-    )
-
-    invalidate_data_cache()
+@st.cache_data(ttl=60, show_spinner=False)
+def sheet_layout(name):
+    sheet = get_or_create_worksheet(name)
+    headers = _api_call_with_backoff(lambda: sheet.row_values(1))
+    if not headers or headers[0] != SHEET_HEADERS[name][0] or len(set(headers)) != len(headers):
+        raise ValueError(f"Check the column names in {name} row 1.")
+    return sheet.id, headers
 
 
-def update_request(
-    request_id,
-    updates,
-):
+def append_cells(name, row):
+    sheet_id, headers = sheet_layout(name)
+    missing = set(row) - set(headers)
+    if missing:
+        raise ValueError(f"Missing {name} columns: {', '.join(sorted(missing))}")
+    cells = []
+    for key in headers:
+        value = row.get(key)
+        if value is None or value == "":
+            cells.append({})
+        elif isinstance(value, (int, float)):
+            cells.append({"userEnteredValue": {"numberValue": value}})
+        else:
+            cells.append({"userEnteredValue": {"stringValue": str(value)}})
+    # AppendCells always starts at column A, without guessing a table boundary.
+    return {"appendCells": {"sheetId": sheet_id, "rows": [{"values": cells}],
+                            "fields": "userEnteredValue"}}
+
+
+def append_row(name, row_dict):
+    change = append_cells(name, row_dict)
+    _api_call_with_backoff(lambda: get_spreadsheet().batch_update({"requests": [change]}))
+    read_sheet.clear(name)
+
+
+def locate_request(worksheet, request_id):
+    # Search the full sheet only for a possible legacy request.
+    key = str(request_id).strip()
+    ids = _api_call_with_backoff(lambda: worksheet.col_values(1))
+    for number, value in enumerate(ids[1:], 2):
+        if key and str(value).strip().upper() == key.upper():
+            return number, 0
+    if not re.fullmatch(r"VGP-\d{8}-[A-F0-9]{6}", key.upper()):
+        raise ValueError("Unknown tracking number.")
+    rows = _api_call_with_backoff(worksheet.get)
+    for number, values in enumerate(rows[1:], 2):
+        offset = shifted_start(rows[0], values)
+        if offset and values[offset] == key.upper():
+            return number, offset
+    raise ValueError(f"Request {key} was not found in GatePasses.")
+
+
+def update_request(request_id, updates):
+    with sheet_write_lock():
+        _update_request(request_id, updates)
+
+
+def _update_request(request_id, updates):
 
     worksheet = get_or_create_worksheet(
         "GatePasses"
     )
 
-    headers = worksheet.row_values(1)
-    request_ids = worksheet.col_values(headers.index("request_id") + 1)
-    target_row = next((index for index, value in enumerate(request_ids[1:], 2)
-                       if str(value).strip() == str(request_id).strip()), None)
-
-    if target_row is None:
-
-        raise ValueError(
-            f"Request {request_id} was not found."
-        )
+    _, headers = sheet_layout("GatePasses")
+    target_row, offset = locate_request(worksheet, request_id)
+    if offset and offset + len(headers) > worksheet.col_count:
+        worksheet.add_cols(offset + len(headers) - worksheet.col_count)
 
     payload = []
 
@@ -398,7 +502,7 @@ def update_request(
             raise ValueError(f"Missing GatePasses column: {key}")
 
         col = (
-            headers.index(key) + 1
+            offset + headers.index(key) + 1
         )
 
         payload.append(
@@ -426,10 +530,15 @@ def update_request(
             )
         )
 
-    invalidate_data_cache()
+    read_sheet.clear("GatePasses")
 
 
 def delete_request(request_id):
+    with sheet_write_lock():
+        _delete_request(request_id)
+
+
+def _delete_request(request_id):
 
     """Permanently delete a GatePass row."""
 
@@ -437,40 +546,7 @@ def delete_request(request_id):
         "GatePasses"
     )
 
-    records = _api_call_with_backoff(
-        worksheet.get_all_records
-    )
-
-    target_row = None
-
-    for row_number, record in enumerate(
-        records,
-        start=2,
-    ):
-
-        if (
-            str(
-                record.get(
-                    "request_id",
-                    "",
-                )
-            ).strip().lower()
-            == str(request_id)
-            .strip()
-            .lower()
-        ):
-
-            target_row = row_number
-            break
-
-    if target_row is None:
-
-        invalidate_data_cache()
-
-        raise ValueError(
-            f"Request {request_id} was not found "
-            "in the GatePasses Google Sheet."
-        )
+    target_row, _ = locate_request(worksheet, request_id)
 
     _api_call_with_backoff(
         lambda: worksheet.delete_rows(
@@ -478,7 +554,7 @@ def delete_request(request_id):
         )
     )
 
-    invalidate_data_cache()
+    read_sheet.clear("GatePasses")
 
 
 def audit(
@@ -651,16 +727,14 @@ def send_email(
     recipient,
 ):
 
+    return deliver_email(subject, body, recipient, st.secrets.get("gmail_sender"),
+                         st.secrets.get("gmail_password"))
+
+
+def deliver_email(subject, body, recipient, sender, password):
+    if not sender or not password or not recipient:
+        return False
     try:
-
-        sender = st.secrets[
-            "gmail_sender"
-        ]
-
-        password = st.secrets[
-            "gmail_password"
-        ]
-
         message = MIMEMultipart()
 
         message["From"] = sender
@@ -676,7 +750,7 @@ def send_email(
 
         with smtplib.SMTP(
             "smtp.gmail.com",
-            587,
+            587, timeout=10,
         ) as server:
 
             server.starttls()
@@ -1670,276 +1744,103 @@ def get_plants():
     return list(dict.fromkeys(v.strip() for v in values if v.strip()))
 
 
-def _store_pending_request(
-    draft
-):
-
-    st.session_state[
-        "pending_vehicle_request"
-    ] = draft
-
-    st.session_state[
-        "transfer_reminder_snooze_until"
-    ] = None
+@st.cache_resource
+def notification_pool():
+    return ThreadPoolExecutor(max_workers=4, thread_name_prefix="gatepass-email")
 
 
-def _clear_pending_request():
+def queue_receipts(row, manager_email):
+    tracking = row["request_id"]
+    sender = st.secrets.get("gmail_sender")
+    password = st.secrets.get("gmail_password")
+    jobs = {}
 
-    st.session_state.pop(
-        "pending_vehicle_request",
-        None,
-    )
+    def enqueue(label, recipient, subject, body):
+        jobs[label] = notification_pool().submit(
+            deliver_email, subject, body, recipient, sender, password
+        )
 
-    st.session_state.pop(
-        "transfer_reminder_snooze_until",
-        None,
-    )
+    enqueue("Tracking", row["requisitioner_email"], f"Vehicle request received – {tracking}",
+            f"Your vehicle request has been submitted.\n\nTracking number: {tracking}\n"
+            f"Plant: {row['plant']}\nTravel date: {row['travel_date']}\n\n"
+            "Enter this number in Check Gate Pass Status to follow your request.")
+    enqueue("Manager", manager_email, f"Vehicle Request Awaiting Approval - {tracking}",
+            "A new vehicle request has been submitted and is awaiting Department Manager approval.\n\n"
+            f"Request ID: {tracking}\nEmployee: {row['requisitioner_name']}\n"
+            f"Department: {row['department']}\nManager Username: {row['manager_username']}\n"
+            f"Destination: {row['destination']}\nPurpose: {row['purpose']}\n"
+            f"Travel Date: {row['travel_date']}\nRequired Time: {row['start_time']} - {row['end_time']}\n"
+            f"Duration: {row['duration_minutes']} minutes\n\n"
+            "Please log in to the Vehicle Gate Pass Management System and review this request.")
+    return jobs
 
 
-@st.dialog(
-    "⚠️ Vehicle Request Not Yet Transferred",
-    width="medium",
-)
-def transfer_reminder_dialog():
-
-    draft = st.session_state.get(
-        "pending_vehicle_request"
-    )
-
-    if not draft:
+def show_receipt():
+    tracking = st.session_state.get("saved_tracking")
+    if not tracking:
         return
-
-    st.warning(
-        "You have completed a vehicle request, but it has NOT been "
-        "transferred to the company Google Sheet yet."
-    )
-
-    st.write(
-        f"**Request:** {draft['request_id']}\n\n"
-        f"**Date:** {draft['travel_date']}\n\n"
-        f"**Required Time:** {draft['start_time']} - {draft['end_time']}\n\n"
-        f"**Duration:** {draft['duration_minutes']} minutes"
-    )
-
-    st.info(
-        "The request is currently stored only in this browser session. "
-        "Managers and HR will not see it until you transfer it."
-    )
-
-    c1, c2 = st.columns(2)
-
-    with c1:
-
-        if st.button(
-            "Transfer Data Now",
-            type="primary",
-            use_container_width=True,
-        ):
-
-            st.session_state[
-                "transfer_from_reminder"
-            ] = True
-
-            st.rerun()
-
-    with c2:
-
-        if st.button(
-            "Continue Editing",
-            use_container_width=True,
-        ):
-
-            st.session_state[
-                "transfer_reminder_snooze_until"
-            ] = (
-                datetime.now()
-                + timedelta(seconds=30)
-            ).isoformat()
-
-            st.rerun()
+    st.success(f"Saved to Google Sheets · Tracking number: {tracking}")
+    jobs = st.session_state.get("receipt_jobs", {})
+    if not jobs:
+        st.warning("Email delivery is unconfirmed. Keep the tracking number and inform your manager.")
+    for label, job in jobs.items():
+        if not job.done():
+            st.caption(f"{label} email pending. The request is already saved.")
+        elif job.cancelled() or job.exception() or not job.result():
+            st.warning(f"{label} email failed. Keep the tracking number and inform your manager.")
+        else:
+            st.caption(f"{label} email sent.")
+    if any(not job.done() for job in jobs.values()):
+        st.button("Refresh email status")
 
 
-def maybe_show_transfer_reminder():
-
-    draft = st.session_state.get(
-        "pending_vehicle_request"
-    )
-
-    if not draft:
-        return
-
-    snooze = st.session_state.get(
-        "transfer_reminder_snooze_until"
-    )
-
-    if snooze:
-
-        try:
-
-            if (
-                datetime.now()
-                < datetime.fromisoformat(
-                    snooze
-                )
-            ):
+def save_submission(row, retry):
+    tracking = row["request_id"]
+    audit_entry = {
+        "timestamp": row["created_at"], "request_id": tracking,
+        "username": row["requisitioner_email"], "role": "Employee / Requisitioner",
+        "action": "Request Submitted",
+        "remarks": "Vehicle will be allocated after Department Manager approval.",
+    }
+    with sheet_write_lock():
+        if retry:
+            # A connection can fail after Google committed the previous write.
+            sheet = get_or_create_worksheet("GatePasses")
+            if tracking in _api_call_with_backoff(lambda: sheet.col_values(1)):
+                read_sheet.clear("GatePasses")
                 return
+        changes = [append_cells("GatePasses", row), append_cells("ApprovalAudit", audit_entry)]
+        _api_call_with_backoff(lambda: get_spreadsheet().batch_update({"requests": changes}))
+        read_sheet.clear("GatePasses")
+        read_sheet.clear("ApprovalAudit")
 
-        except ValueError:
-            pass
 
-    transfer_reminder_dialog()
-
-
-def _transfer_pending_request():
-
-    draft = st.session_state.get(
-        "pending_vehicle_request"
-    )
-
-    if not draft:
-        return False
-
-    email = company_email(st.session_state.get("requisitioner_email", ""))
-    if (not email or st.session_state.get("role") != "Employee / Requisitioner"
-            or not st.session_state.get("logged_in")
-            or email != draft["row"].get("requisitioner_email")
-            or not draft["row"].get("plant")):
-        _clear_pending_request()
-        st.error("Sign in with your company email and prepare a new request with a plant.")
-        return False
-
-    if st.session_state.get(
-        "_vehicle_transfer_in_progress",
-        False,
-    ):
-
-        st.warning(
-            "The request is already being transferred. Please wait."
-        )
-
-        return False
-
-    st.session_state[
-        "_vehicle_transfer_in_progress"
-    ] = True
-
+def submit_request(row, manager_email):
+    previous = st.session_state.get("pending_vehicle_request")
+    retry = bool(previous and previous["row"]["request_id"] == row["request_id"])
+    if row.get("requisitioner_email") != st.session_state.get("requisitioner_email"):
+        st.error("Sign in with the email used to prepare this request.")
+        return
+    st.session_state["pending_vehicle_request"] = {"row": row, "manager_email": manager_email}
     try:
-
-        read_sheet.clear()
-
-        append_row(
-            "GatePasses",
-            draft["row"],
+        with st.spinner("Saving to Google Sheets…"):
+            save_submission(row, retry)
+    except Exception as error:
+        print(f"Gate pass {row['request_id']} save failed: {type(error).__name__}")
+        st.session_state["save_error"] = (
+            str(error) if isinstance(error, ValueError)
+            else f"Google Sheets could not confirm the save ({type(error).__name__})."
         )
-
-        # Once saved, notification failures must never resubmit the gate pass.
-        _clear_pending_request()
-        st.session_state.pop("transfer_from_reminder", None)
-        tracking = draft["request_id"]
-        email_sent = send_email(
-            subject=f"Vehicle request received – {tracking}",
-            body=(f"Your vehicle request has been submitted.\n\nTracking number: {tracking}\n"
-                  f"Plant: {draft['row']['plant']}\nTravel date: {draft['travel_date']}\n\n"
-                  "Enter this number in Check Gate Pass Status to follow your request."),
-            recipient=email,
-        )
-        st.session_state["request_receipt"] = (tracking, email_sent)
-        try:
-            manager_username = str(
-                draft["row"].get(
-                    "manager_username",
-                    "",
-                )
-            ).strip()
-
-            manager_email = (
-                get_manager_email_by_username(
-                    manager_username
-                )
-            )
-
-            if manager_email:
-
-                email_sent = send_email(
-                    subject=(
-                        f"Vehicle Request Awaiting Approval - "
-                        f"{draft['request_id']}"
-                    ),
-
-                    body=(
-                        "A new vehicle request has been submitted "
-                        "and is awaiting Department Manager approval.\n\n"
-
-                        f"Request ID: {draft['request_id']}\n"
-                        f"Employee: "
-                        f"{draft['row'].get('requisitioner_name', '')}\n"
-                        f"Department: "
-                        f"{draft['row'].get('department', '')}\n"
-                        f"Manager Username: {manager_username}\n\n"
-
-                        f"Destination: "
-                        f"{draft['row'].get('destination', '')}\n"
-                        f"Purpose: "
-                        f"{draft['row'].get('purpose', '')}\n\n"
-
-                        f"Travel Date: "
-                        f"{draft['row'].get('travel_date', '')}\n"
-                        f"Required Time: "
-                        f"{draft['row'].get('start_time', '')} - "
-                        f"{draft['row'].get('end_time', '')}\n"
-                        f"Duration: "
-                        f"{draft['row'].get('duration_minutes', '')} minutes\n\n"
-
-                        "Please log in to the Vehicle Gate Pass "
-                        "Management System and review this request."
-                    ),
-
-                    recipient=manager_email,
-                )
-
-                if email_sent:
-
-                    st.success(
-                        f"Email sent successfully to Department Manager: "
-                        f"{manager_email}"
-                    )
-
-                else:
-
-                    st.warning(
-                        "Request was saved, but the email to the "
-                        "Department Manager could not be sent."
-                    )
-
-            else:
-
-                st.warning(
-                    f"Request was saved, but no email address was found "
-                    f"for Department Manager '{manager_username}'. "
-                    f"Please check the Departments sheet."
-                )
-
-            audit(
-                draft["request_id"],
-                email,
-                "Employee / Requisitioner",
-                "Request Submitted",
-                "Vehicle will be allocated after Department Manager approval.",
-            )
-
-        except Exception:
-            st.session_state["request_followup_warning"] = (
-                "The request was saved, but a manager notification or audit step failed. "
-                "Please give the tracking number to your administrator."
-            )
-
-        return True
-
-    finally:
-
-        st.session_state[
-            "_vehicle_transfer_in_progress"
-        ] = False
+        st.rerun()
+    st.session_state.pop("pending_vehicle_request", None)
+    st.session_state.pop("save_error", None)
+    st.session_state["saved_tracking"] = row["request_id"]
+    st.session_state["receipt_jobs"] = {}
+    try:
+        st.session_state["receipt_jobs"] = queue_receipts(row, manager_email)
+    except Exception as error:
+        print(f"Notification setup failed: {type(error).__name__}")
+    st.rerun()
 
 
 # ============================================================
@@ -1977,44 +1878,21 @@ def requisitioner_status_checker():
 
             return
 
-        # ====================================================
-        # IMPORTANT:
-        # Always clear the 60-second cache before checking.
-        #
-        # This makes sure the requisitioner sees the latest
-        # vehicle/security status from Google Sheets.
-        # ====================================================
-
-        invalidate_data_cache()
-
-        dataframe = get_gatepasses()
-
-        if dataframe.empty:
-
-            st.error(
-                "No vehicle requests are currently available."
-            )
-
+        # Read only the ID column and the matching row for current records.
+        # Recheck the ID in case a row moved between the two API calls.
+        sheet = get_or_create_worksheet("GatePasses")
+        key = request_id.upper()
+        try:
+            number, offset = locate_request(sheet, key)
+        except ValueError:
+            st.error("Request ID not found. Please check the Request ID and try again.")
             return
-
-        matches = dataframe[
-            dataframe["request_id"]
-            .astype(str)
-            .str.strip()
-            .str.upper()
-            == request_id.upper()
-        ]
-
-        if matches.empty:
-
-            st.error(
-                "Request ID not found. "
-                "Please check the Request ID and try again."
-            )
-
+        _, headers = sheet_layout("GatePasses")
+        values = _api_call_with_backoff(lambda: sheet.row_values(number))[offset:]
+        if not values or str(values[0]).strip().upper() != key:
+            st.warning("The sheet changed while checking the status. Please check again.")
             return
-
-        row = matches.iloc[0]
+        row = pd.Series(dict(zip(headers, values)), dtype=object)
 
         status = str(
             row.get(
@@ -2289,17 +2167,14 @@ def employee_portal():
         requisitioner_login()
         return
 
-    receipt = st.session_state.get("request_receipt")
-    if receipt:
-        tracking, sent = receipt
-        st.success(f"Last submitted request · Tracking number: {tracking}")
-        if sent:
-            st.caption(f"Tracking email sent to {email}.")
-        else:
-            st.warning("Your request was saved, but the tracking email could not be sent. Keep the number above.")
-    followup_warning = st.session_state.pop("request_followup_warning", "")
-    if followup_warning:
-        st.warning(followup_warning)
+    show_receipt()
+    if st.session_state.get("saved_tracking"):
+        if st.button("Start another request"):
+            st.session_state.pop("saved_tracking", None)
+            st.session_state.pop("receipt_jobs", None)
+            st.rerun()
+        requisitioner_status_checker()
+        return
 
     st.header(
         "🚐 Vehicle Requisition"
@@ -2321,35 +2196,16 @@ def employee_portal():
         "📝 Submit a New Vehicle Request"
     )
 
-    if st.session_state.get(
-        "transfer_from_reminder"
-    ):
-
-        try:
-
-            with st.spinner(
-                "Transferring request..."
-            ):
-
-                if _transfer_pending_request():
-
-                    st.success(
-                        "The request has been transferred "
-                        "to Google Sheets successfully."
-                    )
-
-                    st.rerun()
-
-        except Exception as error:
-
-            st.error(
-                "The request could not be transferred "
-                "to Google Sheets."
-            )
-
-            st.exception(error)
-
-    maybe_show_transfer_reminder()
+    pending = st.session_state.get("pending_vehicle_request")
+    if pending:
+        row = pending["row"]
+        st.warning(f"Pending request {row['request_id']} · {row['travel_date']} · {row['destination']}")
+        if st.session_state.get("save_error"):
+            st.error(st.session_state["save_error"])
+        st.caption("Retry checks for the tracking number first to avoid a duplicate.")
+        if st.button("Retry save" if st.session_state.get("save_error") else "Submit saved draft", type="primary"):
+            submit_request(row, pending.get("manager_email", ""))
+        return
 
     departments = get_departments()
 
@@ -2496,12 +2352,12 @@ def employee_portal():
             "this exact period."
         )
 
-        prepared = st.form_submit_button(
-            "Review Request & Prepare Transfer",
+        submitted = st.form_submit_button(
+            "Submit Vehicle Request",
             type="primary",
         )
 
-    if prepared:
+    if submitted:
 
         if (
             not plant
@@ -2667,157 +2523,8 @@ def employee_portal():
                 "",
         }
 
-        _store_pending_request(
-            {
-                "request_id":
-                    request_id,
+        submit_request(row, str(manager.get("email", "")).strip())
 
-                "travel_date":
-                    travel_date.isoformat(),
-
-                "start_time":
-                    requested_start_time.strftime(
-                        "%H:%M"
-                    ),
-
-                "end_time":
-                    requested_end_dt.strftime(
-                        "%H:%M"
-                    ),
-
-                "duration_minutes":
-                    duration_minutes,
-
-                "row":
-                    row,
-
-                "manager_name":
-                    manager.get(
-                        "manager_name",
-                        manager.get(
-                            "manager_username",
-                            "Manager",
-                        ),
-                    ),
-            }
-        )
-
-        st.rerun()
-
-    draft = st.session_state.get(
-        "pending_vehicle_request"
-    )
-
-    if not draft:
-        return
-
-    st.divider()
-
-    st.subheader(
-        "📋 Final Transfer Point"
-    )
-
-    st.warning(
-        "Your request is ready, but it has not been sent to Google Sheets. "
-        "Click the button below to officially submit it."
-    )
-
-    review = pd.DataFrame(
-        [
-            {
-                "Request ID":
-                    draft["request_id"],
-
-                "Requisitioner":
-                    draft["row"][
-                        "requisitioner_name"
-                    ],
-
-                "Plant": draft["row"].get("plant", ""),
-                "Email": draft["row"].get("requisitioner_email", ""),
-
-                "Department":
-                    draft["row"][
-                        "department"
-                    ],
-
-                "Destination":
-                    draft["row"][
-                        "destination"
-                    ],
-
-                "Purpose":
-                    draft["row"][
-                        "purpose"
-                    ],
-
-                "Date":
-                    draft["travel_date"],
-
-                "Required Time":
-                    (
-                        f"{draft['start_time']} - "
-                        f"{draft['end_time']}"
-                    ),
-
-                "Duration":
-                    (
-                        f"{draft['duration_minutes']} "
-                        "minutes"
-                    ),
-
-                "Vehicle":
-                    "To be allocated",
-
-                "Driver":
-                    "To be allocated",
-            }
-        ]
-    )
-
-    st.dataframe(
-        review,
-        use_container_width=True,
-        hide_index=True,
-    )
-
-    if st.button(
-        "🚀 TRANSFER DATA TO GOOGLE SHEET",
-        type="primary",
-        use_container_width=True,
-        key="transfer_pending_request",
-    ):
-
-        try:
-
-            with st.spinner(
-                "Transferring request..."
-            ):
-
-                if _transfer_pending_request():
-
-                    st.success(
-                        f"Request {draft['request_id']} "
-                        "has been transferred successfully."
-                    )
-
-                    st.info(
-                        "Approval route: "
-                        f"{draft['manager_name']} → "
-                        "Vehicle Allocator → "
-                        "HR Manager → Security"
-                    )
-
-                    st.rerun()
-
-        except Exception as error:
-
-            st.error(
-                "The request could not be transferred "
-                "to Google Sheets."
-            )
-
-            st.exception(error)
 
 
 # ============================================================
@@ -3311,7 +3018,8 @@ def vehicle_allocator_portal():
                         "The calculated duration will be used."
                     )
 
-            invalidate_data_cache()
+            read_sheet.clear("GatePasses")
+            read_sheet.clear("Vehicles")
 
             vehicles = (
                 available_vehicles_for_interval(
@@ -3394,7 +3102,7 @@ def vehicle_allocator_portal():
                 key=f"allocate_vehicle_{request_id}",
             ):
 
-                read_sheet.clear()
+                read_sheet.clear("GatePasses")
 
                 if not vehicle_is_available(
                     selected_vehicle_number,
@@ -4775,6 +4483,7 @@ def admin_portal():
     )
 
     photo_configuration_status()
+    review_shifted_rows()
 
     dataframe = get_gatepasses()
 
