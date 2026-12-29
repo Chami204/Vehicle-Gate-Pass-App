@@ -1,0 +1,98 @@
+from language_ui import tr
+"""Server-only role and driver account access. Never expose the service key."""
+import hashlib
+import hmac
+import secrets
+import requests
+import streamlit as st
+
+ROLES = ['Requisitioner','Department Manager','Vehicle Allocator','HR Manager','Security']
+
+def db(table, method='GET', params=None, data=None):
+    cfg = st.secrets['employee_auth']
+    key = cfg['service_role_key']
+    headers = {'apikey':key,'Authorization':'Bearer '+key,'Prefer':'return=representation'}
+    response = requests.request(method, cfg['url'].rstrip('/')+'/rest/v1/'+table, headers=headers, params=params, json=data, timeout=15)
+    response.raise_for_status()
+    return response.json() if response.content else []
+
+def employee_role(email):
+    rows = db('authorized_roles', params={'email':'eq.'+email,'select':'role,is_active'})
+    if not rows: return 'Requisitioner'
+    return rows[0]['role'] if rows[0]['is_active'] else None
+
+def driver_record(username):
+    rows = db('driver_accounts', params={'username':'eq.'+username,'limit':1})
+    return rows[0] if rows and rows[0]['is_active'] else None
+
+def password_hash(password):
+    salt = secrets.token_hex(16)
+    digest = hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=32768,r=8,p=1,maxmem=64*1024*1024).hex()
+    return salt+':'+digest
+
+def matches(password, stored):
+    try:
+        salt,digest=stored.split(':')
+        actual=hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=32768,r=8,p=1,maxmem=64*1024*1024).hex()
+        return hmac.compare_digest(actual,digest)
+    except (ValueError,TypeError): return False
+
+def driver_login():
+    from datetime import datetime, timezone
+    st.header(tr('Driver Login'))
+    session=st.session_state.get('_driver_session')
+    if session:
+        row=driver_record(session[0])
+        if not row or not hmac.compare_digest(row['password_hash'],session[1]):
+            st.session_state.pop('_driver_session',None); st.rerun()
+        if st.button(tr('Sign out'),key='driver_out'):
+            st.session_state.clear(); st.rerun()
+        change=row['must_change_password'] or st.checkbox(tr('Change password'))
+        if change:
+            with st.form('driver_change',clear_on_submit=True):
+                old=st.text_input(tr('Current password'),type='password'); new=st.text_input(tr('New password'),type='password'); confirm=st.text_input(tr('Confirm new password'),type='password')
+                if st.form_submit_button(tr('Change password')):
+                    if not matches(old,row['password_hash']) or len(new)<12 or new!=confirm or new==old: st.error(tr('Check your current password and use a different matching password of at least 12 characters.'))
+                    else:
+                        hashed=password_hash(new)
+                        result=db('driver_accounts','PATCH',{'id':'eq.'+row['id'],'password_hash':'eq.'+row['password_hash']},{'password_hash':hashed,'must_change_password':False,'password_changed_at':datetime.now(timezone.utc).isoformat()})
+                        if result: st.session_state['_driver_session']=(row['username'],hashed); st.rerun()
+                        else: st.error(tr('Account changed. Sign in again.'))
+            return None
+        return row
+    with st.form('driver_login',clear_on_submit=True):
+        username=st.text_input(tr('Username')).strip().lower(); password=st.text_input(tr('Password'),type='password')
+        if st.form_submit_button(tr('Login')):
+            import time
+            time.sleep(1)
+            row=driver_record(username)
+            if row and matches(password,row['password_hash']):
+                st.session_state['_driver_session']=(username,row['password_hash']); st.rerun()
+            st.error(tr('Invalid username or password.'))
+    return None
+
+def manage_accounts(email):
+    if employee_role(email)!='Administrator': st.stop()
+    st.header(tr('User & Role Management'))
+    from workspace_access import company_email
+    with st.form('employee_roles',clear_on_submit=True):
+        address=st.text_input(tr('Employee email')); role=st.selectbox(tr('Role'),ROLES); active=st.checkbox(tr('Active'),value=True)
+        if st.form_submit_button(tr('Save employee access')):
+            address=company_email(address)
+            if not address or employee_role(address)=='Administrator': st.error(tr('Invalid email or protected administrator account.'))
+            else:
+                rows=db('authorized_roles',params={'email':'eq.'+address})
+                data={'email':address,'role':role,'is_active':active}
+                db('authorized_roles','PATCH' if rows else 'POST',{'email':'eq.'+address} if rows else None,data); st.success(tr('Saved'))
+    st.dataframe(db('authorized_roles',params={'select':'email,role,is_active'}))
+    with st.form('driver_admin',clear_on_submit=True):
+        name=st.text_input(tr('Driver name')); username=st.text_input(tr('Driver username')).strip().lower(); password=st.text_input(tr('Temporary password (leave blank to retain existing password)'),type='password'); active=st.checkbox(tr('Driver active'),value=True)
+        if st.form_submit_button(tr('Save driver account')):
+            import re
+            rows=db('driver_accounts',params={'username':'eq.'+username}) if re.fullmatch(r'[a-z0-9_.-]{1,64}',username) else []
+            if not name.strip() or not re.fullmatch(r'[a-z0-9_.-]{1,64}',username) or (not rows and not password) or (password and len(password)<12): st.error(tr('Enter valid details and a temporary password of at least 12 characters for new accounts.'))
+            else:
+                data={'driver_name':name,'username':username,'is_active':active}
+                if password: data.update(password_hash=password_hash(password),must_change_password=True)
+                db('driver_accounts','PATCH' if rows else 'POST',{'username':'eq.'+username} if rows else None,data); st.success(tr('Saved'))
+    st.dataframe(db('driver_accounts',params={'select':'driver_name,username,is_active,must_change_password'}))
