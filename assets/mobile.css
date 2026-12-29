@@ -44,3 +44,59 @@
     to { opacity: 1; transform: translateY(0); }
   }
 }
+
+.st-key-requisitioner_form {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+  padding: clamp(18px, 4vw, 36px);
+  background:
+    linear-gradient(100deg, #173e69, #227d9b, #596fa7)
+      top / 100% 4px no-repeat,
+    linear-gradient(160deg, #f1f7fc, #ffffff 220px);
+  border: 1px solid #d4e2ed;
+  border-radius: 20px;
+  box-shadow: 0 8px 28px rgb(23 62 105 / 8%);
+}
+
+.st-key-requisitioner_form h3 {
+  color: #173e69;
+  letter-spacing: -0.025em;
+}
+
+.st-key-requisitioner_form [data-testid="stForm"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.st-key-requisitioner_form :is(input, textarea):focus-visible {
+  outline: 2px solid #227d9b;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .st-key-requisitioner_form {
+    animation: requisitioner-enter 280ms ease-out both;
+  }
+
+  .st-key-requisitioner_form button {
+    transition: background-color 160ms ease, transform 160ms ease;
+  }
+
+  .st-key-requisitioner_form button:active {
+    transform: translateY(1px);
+  }
+
+  @keyframes requisitioner-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
