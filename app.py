@@ -2133,9 +2133,8 @@ def employee_portal():
         st.stop()
 
     show_receipt()
-
     if st.session_state.get("saved_tracking"):
-        if st.button("Start another request", key="start_another_request"):
+        if st.button("Start another request"):
             st.session_state.pop("saved_tracking", None)
             st.session_state.pop("receipt_jobs", None)
             st.rerun()
@@ -2149,10 +2148,7 @@ def employee_portal():
         "for your requested time."
     )
 
-    st.divider()
-
-    requisitioner_status_checker()
-
+    
     st.divider()
 
     st.subheader(
