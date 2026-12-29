@@ -1,4 +1,5 @@
-export const portalURL = 'https://vehicle-gate-pass-app-hehuhb5pfuc5smsejqotpf.streamlit.app/?embed=true#submit-a-new-vehicle-request';export const portalOrigin = new URL(portalURL).origin;
+export const portalURL = 'https://vehicle-gate-pass-app-hehuhb5pfuc5smsejqotpf.streamlit.app/?embed=true';
+export const portalOrigin = new URL(portalURL).origin;
 
 // Keep a capture tied to its original file input, even when Streamlit rerenders.
 export const installCameraButtons = `
