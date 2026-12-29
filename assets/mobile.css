@@ -34,3 +34,13 @@
     height: auto;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-testid="stMain"] [data-testid="stHeadingWithActionElements"] {
+    animation: portal-enter .26s ease-out;
+  }
+  @keyframes portal-enter {
+    from { opacity: .35; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
