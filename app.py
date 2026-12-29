@@ -2140,16 +2140,6 @@ def employee_portal():
             st.rerun()
         return
 
-    st.subheader("Request a vehicle")
-
-    st.caption(
-        "Enter the date and exact time you need the vehicle. "
-        "The Vehicle Allocator will select an available vehicle "
-        "for your requested time."
-    )
-
-    
-    st.divider()
 
     st.subheader(
         "📝 Submit a New Vehicle Request"
