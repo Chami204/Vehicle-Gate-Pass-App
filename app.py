@@ -2133,17 +2133,15 @@ def employee_portal():
         st.stop()
 
     show_receipt()
+
     if st.session_state.get("saved_tracking"):
-        if st.button("Start another request"):
+        if st.button("Start another request", key="start_another_request"):
             st.session_state.pop("saved_tracking", None)
             st.session_state.pop("receipt_jobs", None)
             st.rerun()
-        requisitioner_status_checker()
         return
 
-    st.header(
-        "🚐 Vehicle Requisition"
-    )
+    st.subheader("Request a vehicle")
 
     st.caption(
         "Enter the date and exact time you need the vehicle. "
@@ -4725,8 +4723,8 @@ def main():
                 st.rerun()
 
         if role == "Employee / Requisitioner":
-
-            employee_portal()
+            with st.container(key="requisitioner_form"):
+                employee_portal()
 
         elif role == "Department Manager":
 
