@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const views = ['auth','dash','roles','section','loading'];
-const groups = {approvals:['Department Manager','Vehicle Allocator','HR Manager'], operations:['Security','Driver','Administration']};
+const groups = {approvals:['Department Manager','Vehicle Allocator','HR Manager'], operations:['Security','Driver']};
 let config, session, timer, mode = 'login', pendingEmail = '', generation = 0;
 let page = {route:'home', visit:0};
 let origin;
@@ -51,6 +51,7 @@ function drawTiles() {
       }));
     }
   }
+  tile('admin',menu.includes('Administration'),'User & Role Management',t('Administrator'));
   if (visible.length % 2) visible[visible.length-1].classList.add('wide');
   $('roles').querySelector('.tag').textContent=t('Staff access');
   if (session && page.route !== 'home')
@@ -98,7 +99,19 @@ function show(id) {
   notify();
   resize();
 }
-function send() { post('setComponentValue',{dataType:'json',value: kind==='driver' ? {kind,language} : session ? {kind,language,token:session.access_token,...page,requestedRole} : {kind,language,token:''}}); }
+let confirmed = '';
+function displayedTiles(){
+  if ($('dash').hidden || !menu.length) return [];
+  const grid = $('dash').querySelector('.grid');
+  if (getComputedStyle(grid).display === 'none') return [];
+  const ids = {request:'request',status:'track',Administration:'admin'};
+  const visible = menu.every(item => {
+    const id = ids[item] || (groups.approvals.includes(item) ? 'approvals' : 'operations');
+    return !$(id).hidden && getComputedStyle($(id)).display !== 'none';
+  });
+  return visible ? menu : [];
+}
+function send() { post('setComponentValue',{dataType:'json',value: kind==='driver' ? {kind,language} : session ? {kind,language,token:session.access_token,...page,requestedRole,displayed:displayedTiles()} : {kind,language,token:''}}); }
 function route(name, role = '', tracking = '') {
   currentGroup = "";
   page = {route:name, role, tracking, visit:page.visit+1};
@@ -145,7 +158,7 @@ function inputMode(next) {
 function reset() {
   generation++;
   clearTimeout(timer);
-  menu=[]; currentGroup="";
+  menu=[]; confirmed=""; currentGroup="";
   session = null;
   page = {route:'home',visit:0};
   $('email').value = ''; $('number').value = '';
@@ -224,6 +237,7 @@ $('out').onclick = async () => {
   if (token) try { await api('logout?scope=local',{},token); } catch { /* Local credentials were removed. */ }
 };
 window.addEventListener('storage',e => { if (config && kind==='employee' && e.key === storageKey() && !e.newValue) { memoryToken=''; reset(); } });
+$('admin').onclick = () => route('operations','Administration');
 $('home').onclick = () => route('home');
 $('request').onclick = () => route('request');
 $('track').onsubmit = e => { e.preventDefault(); const n = $('number').value.trim(); if (n) route('status','',n); else $('number').focus(); };
@@ -244,5 +258,9 @@ window.addEventListener('message',e => {
   else if (!e.data.args.driverActive && driverActive) { driverActive=false; show('auth'); setKind('driver'); }
   translate();
   resize();
+  if (session && page.route === 'home' && !$('dash').hidden) {
+    const painted = displayedTiles().join('|');
+    if (painted && painted !== confirmed) { confirmed=painted; send(); }
+  }
 });
 post('componentReady',{apiVersion:1});
