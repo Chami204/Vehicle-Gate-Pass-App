@@ -10,16 +10,19 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 import streamlit as st
-import gspread
+from operations import (get_gatepasses, get_users, get_departments, get_plants, get_drivers,
+    get_vehicles, save_submission, update_request, reservations, management, safe_export)
+from columns import FIELDS
+from role_access import db
 from google.oauth2.service_account import Credentials
 from datetime import datetime, date, time, timedelta
 import pandas as pd
 import uuid
-import time as time_module
+
 from zoneinfo import ZoneInfo
 import smtplib
 from concurrent.futures import ThreadPoolExecutor
-from threading import RLock
+
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
@@ -36,96 +39,9 @@ st.set_page_config(
 
 
 SCOPES = [
-    "https://www.googleapis.com/auth/spreadsheets",
+
     "https://www.googleapis.com/auth/drive",
 ]
-
-SHEET_NAME = "vehicle_gate_pass_data"
-
-
-SHEET_HEADERS = {
-    "Users": [
-        "username",
-        "name",
-        "role",
-        "password",
-        "active",
-        "email",
-    ],
-
-    "Departments": [
-        "department",
-        "manager_username",
-        "manager_name",
-        "manager_password",
-        "active",
-        "email",
-    ],
-
-    "Drivers": [
-        "driver_username",
-        "driver_name",
-        "password",
-        "active",
-    ],
-
-    "Vehicles": [
-        "vehicle_number",
-        "vehicle_type",
-        "driver_username",
-        "driver_name",
-        "active",
-    ],
-
-    "GatePasses": [
-        "request_id",
-        "created_at",
-        "requisitioner_name",
-        "department",
-        "manager_username",
-        "companions",
-        "duration_minutes",
-        "destination",
-        "purpose",
-        "travel_date",
-        "start_time",
-        "end_time",
-        "vehicle_number",
-        "driver_username",
-        "driver_name",
-        "status",
-        "manager_decision",
-        "manager_approved_by",
-        "manager_approved_at",
-        "hr_decision",
-        "hr_approved_by",
-        "hr_approved_at",
-        "security_released_by",
-        "security_released_at",
-        "start_mileage",
-        "driver_started_at",
-        "end_mileage",
-        "distance_km",
-        "driver_completed_at",
-        "security_verified_by",
-        "security_verified_at",
-        "rejection_reason",
-        "start_photo_id",
-        "end_photo_id",
-        "requisitioner_email",
-        "plant",
-    ],
-
-    "ApprovalAudit": [
-        "timestamp",
-        "request_id",
-        "username",
-        "role",
-        "action",
-        "remarks",
-    ],
-}
-
 
 ACTIVE_STATUSES = {
     "Pending Department Manager",
@@ -151,7 +67,7 @@ ROLES = [
 
 
 # ============================================================
-# GOOGLE SHEETS
+# GOOGLE DRIVE
 # ============================================================
 
 @st.cache_resource
@@ -204,376 +120,6 @@ def get_credentials():
 
     return credentials
 
-
-@st.cache_resource
-def get_google_client():
-    return gspread.authorize(get_credentials())
-
-
-@st.cache_resource
-def get_spreadsheet():
-
-    client = get_google_client()
-
-    sheet_id = str(
-        st.secrets.get(
-            "google_sheet_id",
-            "",
-        )
-    ).strip()
-
-    if sheet_id:
-        return client.open_by_key(sheet_id)
-
-    sheet_name = (
-        str(
-            st.secrets.get(
-                "google_sheet_name",
-                SHEET_NAME,
-            )
-        ).strip()
-        or SHEET_NAME
-    )
-
-    matches = client.openall(title=sheet_name)
-    if len(matches) != 1:
-        raise ValueError("Set google_sheet_id in Streamlit Secrets to identify the correct spreadsheet.")
-    return matches[0]
-
-
-def _api_call_with_backoff(
-    operation,
-    max_attempts=5,
-):
-
-    for attempt in range(max_attempts):
-
-        try:
-            return operation()
-
-        except gspread.exceptions.APIError as exc:
-
-            status = getattr(
-                getattr(
-                    exc,
-                    "response",
-                    None,
-                ),
-                "status_code",
-                None,
-            )
-
-            if (
-                status != 429
-                or attempt == max_attempts - 1
-            ):
-                raise
-
-            time_module.sleep(
-                min(
-                    2 ** attempt,
-                    16,
-                )
-            )
-
-
-@st.cache_resource
-def get_or_create_worksheet(name):
-
-    spreadsheet = get_spreadsheet()
-
-    try:
-        worksheet = spreadsheet.worksheet(name)
-
-    except gspread.WorksheetNotFound:
-
-        headers = SHEET_HEADERS[name]
-
-        worksheet = spreadsheet.add_worksheet(
-            title=name,
-            rows=1000,
-            cols=max(
-                20,
-                len(headers) + 2,
-            ),
-        )
-
-        worksheet.append_row(
-            headers,
-            value_input_option="USER_ENTERED",
-        )
-
-        return worksheet
-
-    current_headers = worksheet.row_values(1)
-    if not current_headers:
-        worksheet.append_row(SHEET_HEADERS[name], value_input_option="RAW")
-    elif name == "GatePasses":
-        missing = [key for key in ("start_photo_id", "end_photo_id", "requisitioner_email", "plant") if key not in current_headers]
-        if missing:
-            width = len(current_headers) + len(missing)
-            if width > worksheet.col_count:
-                worksheet.add_cols(width - worksheet.col_count)
-            cell = gspread.utils.rowcol_to_a1(1, len(current_headers) + 1)
-            worksheet.update(range_name=cell, values=[missing])
-
-    return worksheet
-
-
-READ_CACHE_TTL = 60
-
-
-@st.cache_data(
-    ttl=READ_CACHE_TTL,
-    show_spinner=False,
-)
-def read_sheet(name):
-    sheet = get_or_create_worksheet(name)
-    if name != "GatePasses":
-        return pd.DataFrame(_api_call_with_backoff(sheet.get_all_records))
-
-    # Older Sheets appends can start far to the right of the real headers.
-    rows = _api_call_with_backoff(sheet.get)
-    headers = rows[0]
-    records = []
-    for values in rows[1:]:
-        offset = shifted_start(headers, values)
-        if offset:
-            values = values[offset:]
-        if any(values):
-            records.append({key: values[i] if i < len(values) else ""
-                            for i, key in enumerate(headers)})
-    return pd.DataFrame(records, columns=headers)
-
-
-def shifted_start(headers, values):
-    """Recognise only whole, displaced records with the original column order."""
-    if not values or values[0] != "" or headers != SHEET_HEADERS["GatePasses"]:
-        return 0
-    start = next((i for i, value in enumerate(values) if value != ""), 0)
-    if not start or not re.fullmatch(r"VGP-\d{8}-[A-F0-9]{6}", str(values[start])):
-        return 0
-    record = list(values[start:])
-    while record and record[-1] == "":
-        record.pop()
-    if len(record) < 16 or len(record) > len(headers) or not record[1] or not record[15]:
-        return 0
-    if any(str(value).startswith("=") for value in record):
-        return 0
-    return start
-
-
-@st.cache_resource
-def sheet_write_lock():
-    return RLock()
-
-
-def review_shifted_rows():
-    with st.expander("Check for misplaced Google Sheets rows"):
-        st.caption(tr("Scan GatePasses for older requests that start to the right of column A. "
-                   "Make a copy of the spreadsheet before repairing. Pause other edits during repair."))
-        if st.button(tr("Scan GatePasses")):
-            st.session_state["repair_preview"] = scan_shifted_rows()
-        preview = st.session_state.get("repair_preview")
-        if preview is None:
-            return
-        if not preview:
-            st.info(tr("No matching displaced rows found."))
-            return
-        for number, offset, request_id in preview:
-            cell = gspread.utils.rowcol_to_a1(number, offset + 1)
-            st.write(f"{request_id} · {cell} → A{number}")
-        if st.button(tr("Align these rows to column A")):
-            with sheet_write_lock():
-                if scan_shifted_rows() != preview:
-                    st.session_state.pop("repair_preview", None)
-                    st.warning(tr("The rows changed. Scan again before repairing."))
-                    return
-                sheet = get_or_create_worksheet("GatePasses")
-                # Remove only the verified blank prefix of each row, preserving
-                # cell types and number formats, even when the ranges overlap.
-                changes = [{"deleteRange": {"shiftDimension": "COLUMNS", "range": {
-                    "sheetId": sheet.id, "startRowIndex": number - 1, "endRowIndex": number,
-                    "startColumnIndex": 0, "endColumnIndex": offset
-                }}} for number, offset, _ in preview]
-                get_spreadsheet().batch_update({"requests": changes})
-                read_sheet.clear("GatePasses")
-                st.session_state.pop("repair_preview", None)
-                st.success(f"Aligned {len(changes)} rows. Scan again to verify.")
-
-
-def scan_shifted_rows():
-    sheet = get_or_create_worksheet("GatePasses")
-    # FORMULA exposes even formulas whose displayed result is blank.
-    rows = sheet.get(value_render_option="FORMULA")
-    result = []
-    for number, values in enumerate(rows[1:], 2):
-        offset = shifted_start(rows[0], values)
-        if offset:
-            result.append((number, offset, values[offset]))
-    return result
-
-
-def invalidate_data_cache():
-    read_sheet.clear()
-    get_plants.clear()
-    sheet_layout.clear()
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def sheet_layout(name):
-    sheet = get_or_create_worksheet(name)
-    headers = _api_call_with_backoff(lambda: sheet.row_values(1))
-    if not headers or headers[0] != SHEET_HEADERS[name][0] or len(set(headers)) != len(headers):
-        raise ValueError(f"Check the column names in {name} row 1.")
-    return sheet.id, headers
-
-
-def append_cells(name, row):
-    sheet_id, headers = sheet_layout(name)
-    missing = set(row) - set(headers)
-    if missing:
-        raise ValueError(f"Missing {name} columns: {', '.join(sorted(missing))}")
-    cells = []
-    for key in headers:
-        value = row.get(key)
-        if value is None or value == "":
-            cells.append({})
-        elif isinstance(value, (int, float)):
-            cells.append({"userEnteredValue": {"numberValue": value}})
-        else:
-            cells.append({"userEnteredValue": {"stringValue": str(value)}})
-    # AppendCells always starts at column A, without guessing a table boundary.
-    return {"appendCells": {"sheetId": sheet_id, "rows": [{"values": cells}],
-                            "fields": "userEnteredValue"}}
-
-
-def append_row(name, row_dict):
-    change = append_cells(name, row_dict)
-    _api_call_with_backoff(lambda: get_spreadsheet().batch_update({"requests": [change]}))
-    read_sheet.clear(name)
-
-
-def locate_request(worksheet, request_id):
-    # Search the full sheet only for a possible legacy request.
-    key = str(request_id).strip()
-    ids = _api_call_with_backoff(lambda: worksheet.col_values(1))
-    for number, value in enumerate(ids[1:], 2):
-        if key and str(value).strip().upper() == key.upper():
-            return number, 0
-    if not re.fullmatch(r"VGP-\d{8}-[A-F0-9]{6}", key.upper()):
-        raise ValueError("Unknown tracking number.")
-    rows = _api_call_with_backoff(worksheet.get)
-    for number, values in enumerate(rows[1:], 2):
-        offset = shifted_start(rows[0], values)
-        if offset and values[offset] == key.upper():
-            return number, offset
-    raise ValueError(f"Request {key} was not found in GatePasses.")
-
-
-def update_request(request_id, updates):
-    with sheet_write_lock():
-        _update_request(request_id, updates)
-
-
-def _update_request(request_id, updates):
-
-    worksheet = get_or_create_worksheet(
-        "GatePasses"
-    )
-
-    _, headers = sheet_layout("GatePasses")
-    target_row, offset = locate_request(worksheet, request_id)
-    if offset and offset + len(headers) > worksheet.col_count:
-        worksheet.add_cols(offset + len(headers) - worksheet.col_count)
-
-    payload = []
-
-    for key, value in updates.items():
-
-        if key not in headers:
-            raise ValueError(f"Missing GatePasses column: {key}")
-
-        col = (
-            offset + headers.index(key) + 1
-        )
-
-        payload.append(
-            {
-                "range": gspread.utils.rowcol_to_a1(
-                    target_row,
-                    col,
-                ),
-                "values": [
-                    [
-                        ""
-                        if value is None
-                        else str(value)
-                    ]
-                ],
-            }
-        )
-
-    if payload:
-
-        _api_call_with_backoff(
-            lambda: worksheet.batch_update(
-                payload,
-                raw=False,
-            )
-        )
-
-    read_sheet.clear("GatePasses")
-
-
-def delete_request(request_id):
-    with sheet_write_lock():
-        _delete_request(request_id)
-
-
-def _delete_request(request_id):
-
-    """Permanently delete a GatePass row."""
-
-    worksheet = get_or_create_worksheet(
-        "GatePasses"
-    )
-
-    target_row, _ = locate_request(worksheet, request_id)
-
-    _api_call_with_backoff(
-        lambda: worksheet.delete_rows(
-            target_row
-        )
-    )
-
-    read_sheet.clear("GatePasses")
-
-
-def audit(
-    request_id,
-    username,
-    role,
-    action,
-    remarks="",
-):
-
-    append_row(
-        "ApprovalAudit",
-        {
-            "timestamp": now_str(),
-            "request_id": request_id,
-            "username": username,
-            "role": role,
-            "action": action,
-            "remarks": remarks,
-        },
-    )
-
-
-# ============================================================
-# HELPERS
-# ============================================================
 
 def now_colombo():
     """Return the current Sri Lanka time as a timezone-aware datetime."""
@@ -664,55 +210,6 @@ def generate_request_id():
         + uuid.uuid4().hex[:6].upper()
     )
 
-
-def active_records(dataframe):
-
-    if (
-        dataframe.empty
-        or "active" not in dataframe.columns
-    ):
-        return dataframe
-
-    return dataframe[
-        dataframe["active"].apply(
-            normalize_bool
-        )
-    ].copy()
-
-
-def get_users():
-    return active_records(
-        read_sheet("Users")
-    )
-
-
-def get_departments():
-    return active_records(
-        read_sheet("Departments")
-    )
-
-
-def get_drivers():
-    return active_records(
-        read_sheet("Drivers")
-    )
-
-
-def get_vehicles():
-    return active_records(
-        read_sheet("Vehicles")
-    )
-
-
-def get_gatepasses():
-    return read_sheet(
-        "GatePasses"
-    )
-
-
-# ============================================================
-# EMAIL
-# ============================================================
 
 def send_email(
     subject,
@@ -824,40 +321,6 @@ def get_security_email():
     return email if email else None
 
 
-def get_manager_email_by_username(
-    username
-):
-
-    departments = get_departments()
-
-    if departments.empty:
-        return None
-
-    username = str(
-        username
-    ).strip()
-
-    matches = departments[
-        departments["manager_username"]
-        .astype(str)
-        .str.strip()
-        .str.lower()
-        == username.lower()
-    ]
-
-    if matches.empty:
-        return None
-
-    email = str(
-        matches.iloc[0].get(
-            "email",
-            "",
-        )
-    ).strip()
-
-    return email if email else None
-
-
 def get_hr_email():
 
     users = get_users()
@@ -889,76 +352,15 @@ def get_hr_email():
 # AUTHENTICATION
 # ============================================================
 
-def vehicle_driver(
-    vehicle_number
-):
+# Per-render fleet snapshot. The database rechecks assignments on commit.
+from functools import lru_cache
+fleet = lru_cache(maxsize=1)(get_vehicles)
+schedule = lru_cache(maxsize=16)(reservations)
 
-    vehicles = get_vehicles()
-    drivers = get_drivers()
-
-    for _, vehicle in vehicles.iterrows():
-
-        if (
-            str(
-                vehicle.get(
-                    "vehicle_number",
-                    "",
-                )
-            ).strip()
-            == str(
-                vehicle_number
-            ).strip()
-        ):
-
-            driver_username = str(
-                vehicle.get(
-                    "driver_username",
-                    "",
-                )
-            ).strip()
-
-            driver_name = str(
-                vehicle.get(
-                    "driver_name",
-                    "",
-                )
-            ).strip()
-
-            if (
-                driver_username
-                and not driver_name
-            ):
-
-                for _, driver in drivers.iterrows():
-
-                    if (
-                        str(
-                            driver.get(
-                                "driver_username",
-                                "",
-                            )
-                        ).strip()
-                        == driver_username
-                    ):
-
-                        driver_name = str(
-                            driver.get(
-                                "driver_name",
-                                "",
-                            )
-                        ).strip()
-
-                        break
-
-            return {
-                "driver_username":
-                    driver_username,
-
-                "driver_name":
-                    driver_name,
-            }
-
-    return None
+def vehicle_driver(vehicle_number):
+    frame=fleet()
+    match=frame[frame.vehicle_number==vehicle_number]
+    return None if match.empty else match.iloc[0].to_dict()
 
 
 def request_interval(row):
@@ -1002,26 +404,11 @@ def vehicle_is_available(
     exclude_request_id=None,
 ):
 
-    gatepasses = get_gatepasses()
-
-    if gatepasses.empty:
-        return True
-
-    for _, row in gatepasses.iterrows():
-
-        if (
-            str(
-                row.get(
-                    "vehicle_number",
-                    "",
-                )
-            ).strip()
-            != str(
-                vehicle_number
-            ).strip()
-        ):
+    driver=(vehicle_driver(vehicle_number) or {}).get('driver_username')
+    if not driver:return False
+    for _,row in schedule(travel_date).iterrows():
+        if row['vehicle_number']!=vehicle_number and row['driver_username']!=driver:
             continue
-
         if (
             exclude_request_id
             and str(
@@ -1096,7 +483,7 @@ def available_vehicles_for_interval(
 
     result = []
 
-    for _, vehicle in get_vehicles().iterrows():
+    for _, vehicle in fleet().iterrows():
 
         vehicle_number = str(
             vehicle.get(
@@ -1401,17 +788,6 @@ def get_requisitioner_vehicle_status(row):
 # SESSION / LOGIN
 # ============================================================
 
-@st.cache_data(ttl=60, show_spinner=False)
-def get_plants():
-    # Plants is a single column of values starting at A1, without a header.
-    try:
-        sheet = get_spreadsheet().worksheet("Plants")
-    except gspread.WorksheetNotFound:
-        return []
-    values = _api_call_with_backoff(lambda: sheet.col_values(1))
-    return list(dict.fromkeys(v.strip() for v in values if v.strip()))
-
-
 @st.cache_resource
 def notification_pool():
     return ThreadPoolExecutor(max_workers=4, thread_name_prefix="gatepass-email")
@@ -1447,7 +823,7 @@ def show_receipt():
     tracking = st.session_state.get("saved_tracking")
     if not tracking:
         return
-    st.success(f"Saved to Google Sheets · Tracking number: {tracking}")
+    st.success(f"Saved to Supabase · Tracking number: {tracking}")
     jobs = st.session_state.get("receipt_jobs", {})
     if not jobs:
         st.warning(tr("Email delivery is unconfirmed. Keep the tracking number and inform your manager."))
@@ -1462,27 +838,6 @@ def show_receipt():
         st.button(tr("Refresh email status"))
 
 
-def save_submission(row, retry):
-    tracking = row["request_id"]
-    audit_entry = {
-        "timestamp": row["created_at"], "request_id": tracking,
-        "username": row["requisitioner_email"], "role": "Employee / Requisitioner",
-        "action": "Request Submitted",
-        "remarks": "Vehicle will be allocated after Department Manager approval.",
-    }
-    with sheet_write_lock():
-        if retry:
-            # A connection can fail after Google committed the previous write.
-            sheet = get_or_create_worksheet("GatePasses")
-            if tracking in _api_call_with_backoff(lambda: sheet.col_values(1)):
-                read_sheet.clear("GatePasses")
-                return
-        changes = [append_cells("GatePasses", row), append_cells("ApprovalAudit", audit_entry)]
-        _api_call_with_backoff(lambda: get_spreadsheet().batch_update({"requests": changes}))
-        read_sheet.clear("GatePasses")
-        read_sheet.clear("ApprovalAudit")
-
-
 def submit_request(row, manager_email):
     previous = st.session_state.get("pending_vehicle_request")
     retry = bool(previous and previous["row"]["request_id"] == row["request_id"])
@@ -1491,13 +846,13 @@ def submit_request(row, manager_email):
         return
     st.session_state["pending_vehicle_request"] = {"row": row, "manager_email": manager_email}
     try:
-        with st.spinner("Saving to Google Sheets…"):
-            save_submission(row, retry)
+        with st.spinner("Saving to Supabase…"):
+            manager_email=save_submission(row, retry)
     except Exception as error:
         print(f"Gate pass {row['request_id']} save failed: {type(error).__name__}")
         st.session_state["save_error"] = (
             str(error) if isinstance(error, ValueError)
-            else f"Google Sheets could not confirm the save ({type(error).__name__})."
+            else f"Supabase could not confirm the save ({type(error).__name__})."
         )
         st.rerun()
     st.session_state.pop("pending_vehicle_request", None)
@@ -1547,21 +902,12 @@ def requisitioner_status_checker():
 
             return
 
-        # Read only the ID column and the matching row for current records.
-        # Recheck the ID in case a row moved between the two API calls.
-        sheet = get_or_create_worksheet("GatePasses")
-        key = request_id.upper()
-        try:
-            number, offset = locate_request(sheet, key)
-        except ValueError:
-            st.error(tr("Request ID not found. Please check the Request ID and try again."))
+        rows=db('gate_passes',params={'select':','.join(FIELDS),'request_id':'eq.'+request_id.upper(),
+                                      'requisitioner_email':'eq.'+st.session_state.requisitioner_email})
+        if not rows:
+            st.warning("No matching request for this account.")
             return
-        _, headers = sheet_layout("GatePasses")
-        values = _api_call_with_backoff(lambda: sheet.row_values(number))[offset:]
-        if not values or str(values[0]).strip().upper() != key:
-            st.warning(tr("The sheet changed while checking the status. Please check again."))
-            return
-        row = pd.Series(dict(zip(headers, values)), dtype=object)
+        row=pd.Series(rows[0],dtype=object)
 
         status = str(
             row.get(
@@ -1584,9 +930,6 @@ def requisitioner_status_checker():
             vehicle_status["checked_at"]
         )
 
-        departure_dt = (
-            vehicle_status["departure_dt"]
-        )
 
         st.success(
             f"Request found: **{request_id}**"
@@ -1869,7 +1212,7 @@ def employee_portal():
 
         st.error(
             tr("No departments are configured "
-            "in the Departments sheet.")
+            "in Administration.")
         )
 
         return
@@ -1886,7 +1229,7 @@ def employee_portal():
 
     plants = get_plants()
     if not plants:
-        st.warning(tr("Add at least one plant in the Plants sheet, starting in cell A1."))
+        st.warning(tr("Add at least one plant in Administration."))
         return
 
     with st.form(
@@ -2215,46 +1558,7 @@ def manager_portal():
 
         return
 
-    department = str(
-        user.get(
-            "department",
-            "",
-        )
-    ).strip()
-
-    manager_username = str(
-        user.get(
-            "manager_username",
-            username,
-        )
-    ).strip()
-
-    pending = dataframe[
-        (
-            dataframe["status"].astype(str)
-            == "Pending Department Manager"
-        )
-        & (
-            (
-                dataframe[
-                    "manager_username"
-                ]
-                .astype(str)
-                .str.strip()
-                == manager_username
-            )
-            |
-            (
-                dataframe[
-                    "department"
-                ]
-                .astype(str)
-                .str.strip()
-                == department
-            )
-        )
-    ]
-
+    pending = dataframe
     if pending.empty:
 
         st.success(
@@ -2387,13 +1691,6 @@ def manager_portal():
                             recipient=allocator_email,
                         )
 
-                    audit(
-                        request_id,
-                        username,
-                        "Department Manager",
-                        "Manager Approved",
-                        reason,
-                    )
 
                     st.success(
                         tr("Request approved and sent "
@@ -2429,13 +1726,6 @@ def manager_portal():
                         },
                     )
 
-                    audit(
-                        request_id,
-                        username,
-                        "Department Manager",
-                        "Manager Rejected",
-                        reason,
-                    )
 
                     st.warning(
                         tr("Request rejected.")
@@ -2449,6 +1739,7 @@ def manager_portal():
 # ============================================================
 
 def vehicle_allocator_portal():
+    management()
 
     username = st.session_state.get(
         "username",
@@ -2670,8 +1961,6 @@ def vehicle_allocator_portal():
                         "The calculated duration will be used.")
                     )
 
-            read_sheet.clear("GatePasses")
-            read_sheet.clear("Vehicles")
 
             vehicles = (
                 available_vehicles_for_interval(
@@ -2754,7 +2043,6 @@ def vehicle_allocator_portal():
                 key=f"allocate_vehicle_{request_id}",
             ):
 
-                read_sheet.clear("GatePasses")
 
                 if not vehicle_is_available(
                     selected_vehicle_number,
@@ -2783,6 +2071,7 @@ def vehicle_allocator_portal():
                     {
                         "status":
                             "Pending HR",
+                                "change_note": remarks,
 
                         "start_time":
                             allocator_start_dt.strftime(
@@ -2872,21 +2161,6 @@ def vehicle_allocator_portal():
                         "HR Manager email address was found.")
                     )
 
-                audit(
-                    request_id,
-                    username,
-                    "Vehicle Allocator",
-                    "Vehicle Allocated",
-                    (
-                        f"Vehicle {selected_vehicle_number}; "
-                        f"Fixed driver "
-                        f"{driver_info.get('driver_name', '')}; "
-                        f"Time "
-                        f"{allocator_start_dt.strftime('%H:%M')} - "
-                        f"{allocator_end_dt.strftime('%H:%M')}; "
-                        f"{remarks}"
-                    ),
-                )
 
                 st.success(
                     tr("Vehicle allocated successfully "
@@ -2896,172 +2170,6 @@ def vehicle_allocator_portal():
                 st.rerun()
 
     # ========================================================
-    # DELETE ANY VEHICLE REQUISITION
-    # ========================================================
-
-    st.divider()
-
-    st.subheader(
-        tr("🗑️ Delete Vehicle Requisition")
-    )
-
-    st.warning(
-        tr("The Vehicle Allocator can permanently delete ANY vehicle "
-        "requisition from the GatePasses Google Sheet, regardless "
-        "of its current status. This physically deletes the entire "
-        "row and cannot be undone.")
-    )
-
-    all_requests = get_gatepasses()
-
-    if all_requests.empty:
-
-        st.info(
-            tr("There are no vehicle requisitions available to delete.")
-        )
-
-    else:
-
-        for _, delete_row in all_requests.iterrows():
-
-            delete_request_id = str(
-                delete_row.get(
-                    "request_id",
-                    "",
-                )
-            ).strip()
-
-            if not delete_request_id:
-                continue
-
-            delete_status = str(
-                delete_row.get(
-                    "status",
-                    "",
-                )
-            ).strip() or "Unknown"
-
-            with st.expander(
-                f"🗑️ {delete_request_id} — "
-                f"{delete_row.get('requisitioner_name', '')} — "
-                f"{delete_row.get('travel_date', '')} — "
-                f"Status: {delete_status}"
-            ):
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-
-                    st.write(
-                        f"**Requisitioner:** "
-                        f"{delete_row.get('requisitioner_name', '')}"
-                    )
-
-                    st.write(
-                        f"**Department:** "
-                        f"{delete_row.get('department', '')}"
-                    )
-
-                    st.write(
-                        f"**Destination:** "
-                        f"{delete_row.get('destination', '')}"
-                    )
-
-                    st.write(
-                        f"**Purpose:** "
-                        f"{delete_row.get('purpose', '')}"
-                    )
-
-                with col2:
-
-                    st.write(
-                        f"**Travel Date:** "
-                        f"{delete_row.get('travel_date', '')}"
-                    )
-
-                    st.write(
-                        f"**Time:** "
-                        f"{delete_row.get('start_time', '')} - "
-                        f"{delete_row.get('end_time', '')}"
-                    )
-
-                    st.write(
-                        f"**Vehicle:** "
-                        f"{delete_row.get('vehicle_number', '') or 'Not allocated'}"
-                    )
-
-                    st.write(
-                        f"**Current Status:** "
-                        f"{delete_status}"
-                    )
-
-                st.error(
-                    tr("⚠️ This will permanently delete the requisition row "
-                    "from the GatePasses Google Sheet. "
-                    "The action cannot be undone.")
-                )
-
-                confirm_delete = st.checkbox(
-                    tr("I understand that this requisition will be permanently deleted."),
-                    key=f"confirm_delete_{delete_request_id}",
-                )
-
-                if st.button(
-                    tr("🗑️ Permanently Delete Requisition"),
-                    type="secondary",
-                    key=f"delete_request_{delete_request_id}",
-                ):
-
-                    if not confirm_delete:
-
-                        st.error(
-                            tr("Please confirm the deletion before proceeding.")
-                        )
-
-                        continue
-
-                    try:
-
-                        audit(
-                            delete_request_id,
-                            username,
-                            "Vehicle Allocator",
-                            "Requisition Deleted",
-                            (
-                                "Entire GatePass row permanently deleted "
-                                "by Vehicle Allocator. "
-                                f"Previous status: {delete_status}. "
-                                f"Vehicle: "
-                                f"{delete_row.get('vehicle_number', '') or 'Not allocated'}."
-                            ),
-                        )
-
-                        delete_request(
-                            delete_request_id
-                        )
-
-                        st.success(
-                            f"Requisition {delete_request_id} "
-                            "was permanently deleted from "
-                            "the GatePasses Google Sheet."
-                        )
-
-                        st.rerun()
-
-                    except Exception as error:
-
-                        st.error(
-                            f"Requisition {delete_request_id} "
-                            "could not be deleted."
-                        )
-
-                        st.exception(error)
-
-
-# ============================================================
-# HR
-# ============================================================
-
 def hr_portal():
 
     username = st.session_state.get(
@@ -3253,16 +2361,9 @@ def hr_portal():
                             st.warning(
                                 tr("HR approval was successful, but no active "
                                 "Security user email address was found "
-                                "in the Users sheet.")
+                                "in User & Role Management.")
                             )
 
-                        audit(
-                            request_id,
-                            username,
-                            "HR Manager",
-                            "HR Approved",
-                            reason,
-                        )
 
                         st.success(
                             tr("Request approved by HR "
@@ -3298,13 +2399,6 @@ def hr_portal():
                             },
                         )
 
-                        audit(
-                            request_id,
-                            username,
-                            "HR Manager",
-                            "HR Rejected",
-                            reason,
-                        )
 
                         st.warning(
                             tr("Request rejected.")
@@ -3458,18 +2552,6 @@ def security_portal():
                         },
                     )
 
-                    audit(
-                        request_id,
-                        username,
-                        "Security",
-                        "Vehicle Released",
-                        (
-                            f"Vehicle "
-                            f"{row.get('vehicle_number', '')}; "
-                            f"fixed driver "
-                            f"{row.get('driver_name', '')}"
-                        ),
-                    )
 
                     st.success(
                         tr("Vehicle released. "
@@ -3549,20 +2631,10 @@ def security_portal():
                         {
                             "status":
                                 "Trip In Progress",
+                                "change_note": mileage_remarks,
                         },
                     )
 
-                    audit(
-                        request_id,
-                        username,
-                        "Security",
-                        "Starting Mileage Verified",
-                        (
-                            f"Starting mileage: "
-                            f"{row.get('start_mileage', '')} km. "
-                            f"{mileage_remarks}"
-                        ),
-                    )
 
                     st.success(
                         tr("Starting mileage verified. "
@@ -3648,6 +2720,7 @@ def security_portal():
                         {
                             "status":
                                 "Completed",
+                                "change_note": remarks,
 
                             "security_verified_by":
                                 username,
@@ -3657,13 +2730,6 @@ def security_portal():
                         },
                     )
 
-                    audit(
-                        request_id,
-                        username,
-                        "Security",
-                        "Trip Verified and Closed",
-                        remarks,
-                    )
 
                     st.success(
                         tr("Trip verified and closed.")
@@ -3972,16 +3038,6 @@ def driver_portal():
                             },
                         )
 
-                        audit(
-                            request_id,
-                            username,
-                            "Driver",
-                            "Trip Started",
-                            (
-                                f"Start mileage: "
-                                f"{start_mileage} km"
-                            ),
-                        )
 
                         st.success(
                             tr("Trip started.")
@@ -4081,18 +3137,6 @@ def driver_portal():
                             },
                         )
 
-                        audit(
-                            request_id,
-                            username,
-                            "Driver",
-                            "Trip Completed",
-                            (
-                                f"End mileage: "
-                                f"{end_mileage} km; "
-                                f"Distance: "
-                                f"{distance:g} km"
-                            ),
-                        )
 
                         st.success(
                             tr("Trip completed and sent to Security "
@@ -4135,7 +3179,7 @@ def admin_portal():
     )
 
     photo_configuration_status()
-    review_shifted_rows()
+    management()
 
     dataframe = get_gatepasses()
 
@@ -4223,12 +3267,7 @@ def admin_portal():
 
     if travel_dates:
 
-        selected_history_date = st.date_input(
-            "Travel Date *",
-            value=travel_dates[-1],
-            key="admin_history_travel_date",
-        )
-
+        selected_history_date = travel_dates[-1]
         selected_records = dataframe[
             dataframe["travel_date"].apply(
                 parse_date
@@ -4266,7 +3305,7 @@ def admin_portal():
                 engine="openpyxl",
             ) as writer:
 
-                selected_records.to_excel(
+                safe_export(selected_records).to_excel(
                     writer,
                     index=False,
                     sheet_name="GatePasses",
@@ -4382,7 +3421,9 @@ def admin_portal():
 def main():
     mobile_css = (ASSETS / "mobile.css").read_text(encoding="utf-8")
     st.markdown(f"<style>{mobile_css}</style>", unsafe_allow_html=True)
-    from role_access import driver_login, manage_accounts, employee_role
+    from role_access import driver_login, manage_accounts
+    fleet.cache_clear()
+    schedule.cache_clear()
     section, role = workspace_route()
     if section == "driver_login":
         row = driver_login()
@@ -4392,15 +3433,13 @@ def main():
         return
     email = st.session_state.get("_employee_identity", "")
     if role == "Department Manager":
-        departments = get_departments()
-        if employee_role(email) == "Administrator":
-            if departments.empty: st.info(tr("No departments configured.")); return
-            selected = st.selectbox(tr("Department"), departments["department"].tolist())
-            matches = departments[departments["department"] == selected]
-        else:
-            matches = departments[departments["email"].astype(str).str.strip().str.lower() == email] if "email" in departments else departments.iloc[0:0]
-        if matches.empty: st.error(tr("No department is assigned to this email.")); return
-        st.session_state.user = matches.iloc[0].to_dict()
+        units=get_departments()
+        units=units[units.email==email]
+        if units.empty:
+            st.info("No active department is assigned to your email.")
+            return
+        selected=st.selectbox(tr("Department"),units.department.tolist())
+        st.session_state.user=units[units.department==selected].iloc[0].to_dict()
     if role == "Driver":
         drivers = get_drivers()
         if drivers.empty: st.info(tr("No drivers configured.")); return
@@ -4424,14 +3463,14 @@ def main():
             )
 
             if st.button(
-                tr("🔄 Refresh Google Sheet Data"),
+                tr("🔄 Refresh data"),
                 use_container_width=True,
             ):
 
-                invalidate_data_cache()
+                
 
                 st.success(
-                    tr("Google Sheet cache refreshed.")
+                    tr("Data refreshed.")
                 )
 
                 st.rerun()
