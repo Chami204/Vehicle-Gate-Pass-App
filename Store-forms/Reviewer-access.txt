@@ -1,0 +1,16 @@
+For the private Google Play App access section and Apple App Review Information.
+Replace brackets with working test information before sending. Never put credentials in the public description or source repository.
+
+This is an Alumex workplace transport app. On launch select Employee / Requisitioner. Enter [controlled test address ending @alumexgroup.com]. This entry checks the address domain; there is no email code or company SSO. Choose the sample plant [name] and department [name]. Review and confirm the transfer to submit. The resulting tracking number can be entered in Check Gate Pass Status.
+
+Driver test username: [dedicated demo driver]
+Driver test password: [demo password]
+Released gate pass assigned to this driver: [test ID]
+Trip already in progress for ending-photo review: [different test ID]
+
+Choose Driver and sign in. Open the released pass, enter starting mileage and select Upload photo. Use the native Use phone camera button or choose an existing photo. Tap Save starting mileage and photo. Open the separate in-progress test pass to enter the ending mileage, attach a different photo, and tap Save ending photo and complete trip. Uploaded photos are associated with their respective mileage reading.
+
+Provide demo access for each remaining restricted portal, including Security, HR, Department Manager, Vehicle Allocator and Administration, or explain how the reviewer can use an equivalent full demonstration in an isolated environment. State which demonstration records reviewers may change. Leave enough test trips and active credentials for repeated review attempts. Use a review environment containing only sample employee information when privileged access is required. Validate the exact build and its backend together.
+
+Review contact name: [authorized Alumex contact]
+Review email and phone: [monitored email and telephone]

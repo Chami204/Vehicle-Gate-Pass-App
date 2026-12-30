@@ -1,0 +1,27 @@
+GOOGLE PLAY AND APP STORE
+App name: Alumex Gate Pass
+Suggested category: Business
+Primary listing language: English
+Version: 1.0.0
+
+Google Play short description:
+Request vehicles, track gate passes and record trip mileage for Alumex.
+
+Apple subtitle:
+Vehicle requests and trip logs
+
+Apple keywords:
+vehicle,gate pass,transport,fleet,odometer,mileage,approval,driver
+
+Full description for either store:
+
+Alumex Gate Pass helps Alumex staff request company vehicles and follow each trip from department approval to return.
+
+Enter your Alumex email, select your plant and department, and submit the destination, purpose and required time. Your tracking number is emailed after submission. Enter the number in the app to check the request status.
+
+Managers review requests, the vehicle allocator assigns a vehicle, and Security handles release and verification. Assigned drivers enter their starting and ending mileage and attach an odometer photo for each reading. Drivers can take a photo with the phone camera or choose an existing image.
+
+An internet connection is required. Driver and approval features require assigned workplace credentials.
+
+Google Play release notes:
+Initial release with vehicle requests, tracking, approvals and odometer photos.
