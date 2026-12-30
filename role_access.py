@@ -8,14 +8,18 @@ import streamlit as st
 
 ROLES = ['Requisitioner','Department Manager','Vehicle Allocator','HR Manager','Security']
 
-def db(table, method='GET', params=None, data=None):
+def db(table, method='GET', params=None, data=None, raise_error=False):
     cfg = st.secrets['employee_auth']
     key = cfg['service_role_key']
-    headers = {'apikey':key,'Authorization':'Bearer '+key,'Prefer':'return=representation'}
+    headers = {'apikey':key,'Prefer':'return=representation'}
+    if not key.startswith('sb_secret_'):headers['Authorization']='Bearer '+key
     try:
         response = requests.request(method, cfg['url'].rstrip('/')+'/rest/v1/'+table, headers=headers, params=params, json=data, timeout=15)
         response.raise_for_status()
     except requests.RequestException as error:
+        if raise_error: raise
+        if error.response is not None and error.response.status_code in (400,409):
+            st.error('Update declined. Check the current assignment, status or time slot and refresh.'); st.stop()
         status = error.response.status_code if error.response is not None else 'connection'
         st.error(f"Supabase {table} ({status}). Check the project URL, server key and role-security.sql.")
         st.stop()
@@ -89,7 +93,7 @@ def manage_accounts(email):
         if st.form_submit_button(tr('Save driver account')):
             import re
             rows=db('driver_accounts',params={'username':'eq.'+username}) if re.fullmatch(r'[a-z0-9_.-]{1,64}',username) else []
-            if not name.strip() or not re.fullmatch(r'[a-z0-9_.-]{1,64}',username) or (not rows and not password) or (password and len(password)<12): st.error(tr('Enter valid details and a temporary password of at least 12 characters for new accounts.'))
+            if (rows and rows[0]['password_hash']=='DISABLED' and active and not password) or not name.strip() or not re.fullmatch(r'[a-z0-9_.-]{1,64}',username) or (not rows and not password) or (password and len(password)<12): st.error(tr('Enter valid details and a temporary password of at least 12 characters for new accounts.'))
             else:
                 data={'driver_name':name,'username':username,'is_active':active}
                 if password: data.update(password_hash=password_hash(password),must_change_password=True)
