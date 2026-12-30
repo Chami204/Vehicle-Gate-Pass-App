@@ -10,7 +10,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-shell = components.declare_component("alumex_workspace_v3", path=str(Path(__file__).with_name("workspace_ui")))
+shell = components.declare_component("alumex_workspace_v4", path=str(Path(__file__).with_name("workspace_ui")))
 EMPLOYEE = "Employee / Requisitioner"
 GROUPS = {
     "approvals": ("Department Manager", "Vehicle Allocator", "HR Manager"),
@@ -119,11 +119,10 @@ def workspace_route():
     from role_access import employee_role
     authorized = employee_role(email)
     allowed = dashboard_access(authorized)
-    mismatch = event.get("requestedRole") and event["requestedRole"] != authorized
-    if mismatch or not allowed:
+    if not allowed:
         clear_workflow()
         st.session_state.pop("_dispatch", None)
-        st.error(tr("Your selected registration role is not authorized. Sign out and sign in with your assigned role." if mismatch else "Account disabled."))
+        st.error(tr("Account disabled."))
         st.stop()
 
     route = event.get("route")
