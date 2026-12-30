@@ -6,7 +6,7 @@ import secrets
 import requests
 import streamlit as st
 
-ROLES = ['Requisitioner','Department Manager','Vehicle Allocator','HR Manager','Security']
+ROLES = ['Department Manager','Vehicle Allocator','HR Manager','Security']
 
 def db(table, method='GET', params=None, data=None, raise_error=False):
     cfg = st.secrets['employee_auth']
@@ -79,15 +79,27 @@ def manage_accounts(email):
     st.header(tr('User & Role Management'))
     from workspace_access import company_email
     with st.form('employee_roles',clear_on_submit=True):
-        address=st.text_input(tr('Employee email')); role=st.selectbox(tr('Role'),ROLES); active=st.checkbox(tr('Active'),value=True)
+        address=st.text_input(tr('Employee email')); role=st.selectbox(tr('Role'),ROLES,index=None,format_func=tr); active=st.checkbox(tr('Active'),value=True)
         if st.form_submit_button(tr('Save employee access')):
             address=company_email(address)
-            if not address or employee_role(address)=='Administrator': st.error(tr('Invalid email or protected administrator account.'))
+            if role not in ROLES: st.error(tr('Select a role.'))
+            elif not address or employee_role(address)=='Administrator': st.error(tr('Invalid email or protected administrator account.'))
             else:
                 rows=db('authorized_roles',params={'email':'eq.'+address})
                 data={'email':address,'role':role,'is_active':active}
                 db('authorized_roles','PATCH' if rows else 'POST',{'email':'eq.'+address} if rows else None,data); st.success(tr('Saved'))
-    st.dataframe(db('authorized_roles',params={'select':'email,role,is_active'}))
+    accounts = db('authorized_roles',params={'select':'email,role,is_active','order':'email'})
+    st.dataframe(accounts)
+    special = [a['email'] for a in accounts if a['role'] in ROLES and a['is_active']]
+    if special:
+        with st.form('remove_staff_access',clear_on_submit=True):
+            target=st.selectbox('Remove special access',special,index=None)
+            if st.form_submit_button('Restore default access') and target in special:
+                # Only downgrade active staff. Never enable a disabled account.
+                updated=db('authorized_roles','PATCH',{'email':'eq.'+target,
+                    'role':'in.('+','.join(ROLES)+')','is_active':'eq.true'}, {'role':'Requisitioner'})
+                if updated: st.rerun()
+                else: st.warning('Account changed. Refresh and try again.')
     with st.form('driver_admin',clear_on_submit=True):
         name=st.text_input(tr('Driver name')); username=st.text_input(tr('Driver username')).strip().lower(); password=st.text_input(tr('Temporary password (leave blank to retain existing password)'),type='password'); active=st.checkbox(tr('Driver active'),value=True)
         if st.form_submit_button(tr('Save driver account')):
