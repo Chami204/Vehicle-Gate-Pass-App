@@ -22,7 +22,7 @@ def dashboard_access(role):
     """The same permissions drive the tiles and the server-side route checks."""
     approvals = GROUPS["approvals"]
     if role == "Administrator":
-        return ["request", "status", *approvals, *GROUPS["operations"]]
+        return ["request", "status", "Vehicle Allocator", "HR Manager", *GROUPS["operations"]]
     if role == "Security":
         return ["Security"]
     if role in approvals:
