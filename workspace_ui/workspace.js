@@ -11,7 +11,6 @@ const tokenStore = {
   setItem(key,value) { memoryToken=value; try { localStorage.setItem(key,value); } catch {} },
   removeItem(key) { memoryToken=''; try { localStorage.removeItem(key); } catch {} }
 };
-let requestedRole = "";
 let language = 'en', kind = 'employee', driverActive = false;
 const si = {'Employee':'සේවක','Driver':'රියදුරු','Log in':'පිවිසෙන්න','Register':'ලියාපදිංචිය','Welcome back':'නැවත සාදරයෙන් පිළිගනිමු','Create your account':'ගිණුමක් සාදන්න','Use your Alumex work email to receive a sign-in code.':'පිවිසුම් කේතයක් ලබා ගැනීමට ඔබගේ Alumex විද්‍යුත් තැපෑල භාවිත කරන්න.','Verify your Alumex work email to register.':'ලියාපදිංචි වීමට ඔබගේ විද්‍යුත් තැපෑල තහවුරු කරන්න.','Work email':'කාර්යාල විද්‍යුත් තැපෑල','Send login code':'පිවිසුම් කේතය යවන්න','Send registration code':'ලියාපදිංචි කේතය යවන්න','Username':'පරිශීලක නාමය','Password':'මුරපදය','Driver login':'රියදුරු පිවිසුම','Sign in using your assigned driver account.':'ඔබට ලබා දී ඇති රියදුරු ගිණුම භාවිත කරන්න.','Select your role':'ඔබගේ භූමිකාව තෝරන්න','Email verification code':'විද්‍යුත් තැපැල් තහවුරු කිරීමේ කේතය','Verify and continue':'තහවුරු කර ඉදිරියට යන්න','Change email or request another code':'විද්‍යුත් තැපෑල වෙනස් කරන්න හෝ නව කේතයක් ඉල්ලන්න','EMPLOYEE ACCESS':'සේවක ප්‍රවේශය','Dashboard':'උපකරණ පුවරුව','Sign out':'පිටවන්න','Gate pass dashboard':'ගේට් පාස් උපකරණ පුවරුව','EMPLOYEE WORKSPACE':'සේවක වැඩ අවකාශය','Requisitioner':'වාහන ඉල්ලුම්කරු','Department Manager':'දෙපාර්තමේන්තු කළමනාකරු','Vehicle Allocator':'වාහන වෙන් කරන්නා','HR Manager':'මානව සම්පත් කළමනාකරු','Security':'ආරක්ෂක අංශය','Administrator':'පරිපාලක','Check your inbox':'ඔබගේ විද්‍යුත් තැපෑල පරීක්ෂා කරන්න','Your requests, approvals and gate operations in one place.':'ඔබගේ ඉල්ලීම්, අනුමැතිය සහ ගේට්ටු මෙහෙයුම් එකම තැනකින්.'};
 Object.assign(si, {
@@ -111,7 +110,7 @@ function displayedTiles(){
   });
   return visible ? menu : [];
 }
-function send() { post('setComponentValue',{dataType:'json',value: kind==='driver' ? {kind,language} : session ? {kind,language,token:session.access_token,...page,requestedRole,displayed:displayedTiles()} : {kind,language,token:''}}); }
+function send() { post('setComponentValue',{dataType:'json',value: kind==='driver' ? {kind,language} : session ? {kind,language,token:session.access_token,...page,displayed:displayedTiles()} : {kind,language,token:''}}); }
 function route(name, role = '', tracking = '') {
   currentGroup = "";
   page = {route:name, role, tracking, visit:page.visit+1};
@@ -143,8 +142,6 @@ async function api(path, body, access) {
 function inputMode(next) {
   mode = next;
   const register = mode === 'register';
-  $('roleField').hidden = !register;
-  requestedRole = '';
   $('loginMode').setAttribute('aria-pressed',String(!register));
   $('registerMode').setAttribute('aria-pressed',String(register));
   $('authTitle').textContent = register ? 'Create your account' : 'Welcome back';
@@ -216,7 +213,6 @@ $('emailForm').onsubmit = e => {
     const email = $('email').value.trim().toLowerCase();
     if (!/^[a-z0-9_][a-z0-9_+.'-]{0,63}@alumexgroup\.com$/.test(email) || email.includes('..') || email.includes('.@'))
       throw new Error('Enter your @alumexgroup.com work email.');
-    requestedRole = mode === 'register' ? $('registerRole').value : '';
     await api('otp',{email,create_user:mode === 'register'});
     pendingEmail = email;
     $('authTitle').textContent = 'Check your inbox';
