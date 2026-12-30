@@ -138,31 +138,12 @@ def workspace_route():
             st.session_state["_lookup_once"] = True
     st.session_state["_menu"] = allowed
     st.session_state["_employee_identity"] = email
+    
     if route == "home":
-        # Keep the verified routes available if the component has not painted its tiles.
-        if event.get("displayed") == allowed and not refresh_menu and not st.session_state.get("_fallback_page"):
-            st.stop()
-        st.caption(f"{email} · {tr(authorized)}")
-        names = {"request": "Requisitioner", "status": "Check Gate Pass Status",
-                 "Administration": "User & Role Management"}
-        cols = st.columns(2)
-        for index, item in enumerate(allowed):
-            if cols[index % 2].button(tr(names.get(item, item)), key="open_" + item,
-                                       use_container_width=True):
-                st.session_state["_fallback_page"] = item
         if refresh_menu:
             st.rerun()
-        selected = st.session_state.get("_fallback_page")
-        if selected not in allowed:
-            st.stop()
-        if st.button(tr("Dashboard"), key="fallback_home"):
-            st.session_state.pop("_fallback_page", None)
-            st.rerun()
-        if selected in ("request", "status"):
-            route = selected
-        else:
-            role = selected
-            route = "approvals" if role in GROUPS["approvals"] else "operations"
+        st.stop()
+
     if route in ("request", "status") and route in allowed:
         st.session_state.update(logged_in=True, role=EMPLOYEE, username=email, requisitioner_email=email)
         return route, EMPLOYEE
