@@ -14,8 +14,50 @@ const tokenStore = {
 let requestedRole = "";
 let language = 'en', kind = 'employee', driverActive = false;
 const si = {'Employee':'සේවක','Driver':'රියදුරු','Log in':'පිවිසෙන්න','Register':'ලියාපදිංචිය','Welcome back':'නැවත සාදරයෙන් පිළිගනිමු','Create your account':'ගිණුමක් සාදන්න','Use your Alumex work email to receive a sign-in code.':'පිවිසුම් කේතයක් ලබා ගැනීමට ඔබගේ Alumex විද්‍යුත් තැපෑල භාවිත කරන්න.','Verify your Alumex work email to register.':'ලියාපදිංචි වීමට ඔබගේ විද්‍යුත් තැපෑල තහවුරු කරන්න.','Work email':'කාර්යාල විද්‍යුත් තැපෑල','Send login code':'පිවිසුම් කේතය යවන්න','Send registration code':'ලියාපදිංචි කේතය යවන්න','Username':'පරිශීලක නාමය','Password':'මුරපදය','Driver login':'රියදුරු පිවිසුම','Sign in using your assigned driver account.':'ඔබට ලබා දී ඇති රියදුරු ගිණුම භාවිත කරන්න.','Select your role':'ඔබගේ භූමිකාව තෝරන්න','Email verification code':'විද්‍යුත් තැපැල් තහවුරු කිරීමේ කේතය','Verify and continue':'තහවුරු කර ඉදිරියට යන්න','Change email or request another code':'විද්‍යුත් තැපෑල වෙනස් කරන්න හෝ නව කේතයක් ඉල්ලන්න','EMPLOYEE ACCESS':'සේවක ප්‍රවේශය','Dashboard':'උපකරණ පුවරුව','Sign out':'පිටවන්න','Gate pass dashboard':'ගේට් පාස් උපකරණ පුවරුව','EMPLOYEE WORKSPACE':'සේවක වැඩ අවකාශය','Requisitioner':'වාහන ඉල්ලුම්කරු','Department Manager':'දෙපාර්තමේන්තු කළමනාකරු','Vehicle Allocator':'වාහන වෙන් කරන්නා','HR Manager':'මානව සම්පත් කළමනාකරු','Security':'ආරක්ෂක අංශය','Administrator':'පරිපාලක','Check your inbox':'ඔබගේ විද්‍යුත් තැපෑල පරීක්ෂා කරන්න','Your requests, approvals and gate operations in one place.':'ඔබගේ ඉල්ලීම්, අනුමැතිය සහ ගේට්ටු මෙහෙයුම් එකම තැනකින්.'};
+Object.assign(si, {
+  'Request a vehicle':'වාහනයක් ඉල්ලන්න', 'Request number':'ඉල්ලීම් අංකය',
+  'Check Gate Pass Status':'ගේට් පාස් තත්ත්වය පරීක්ෂා කරන්න',
+  'Approvals & allocation':'අනුමැති සහ වාහන වෙන් කිරීම',
+  'Gate operations':'ගේට්ටු මෙහෙයුම්', 'Staff access':'කාර්ය මණ්ඩල ප්‍රවේශය',
+  'User & Role Management':'පරිශීලක සහ භූමිකා කළමනාකරණය'
+});
+let menu = [], currentGroup = '';
 const t = x => language === 'si' ? si[x] || x : x;
+const label = role => t(role === 'Administration' ? 'User & Role Management' : role);
+function drawTiles() {
+  const visible = [];
+  function tile(id, allowed, title, hint) {
+    const node = $(id);
+    node.hidden = !allowed;
+    node.classList.remove('wide');
+    if (!allowed) return;
+    visible.push(node);
+    node.querySelector('strong').textContent = t(title);
+    if (id !== 'track') node.querySelector('span:not(.icon)').textContent = hint;
+  }
+  tile('request',menu.includes('request'),'Requisitioner',t('Request a vehicle'));
+  tile('track',menu.includes('status'),'Check Gate Pass Status');
+  $('track').querySelector('label').textContent = t('Request number');
+  for (const [group, roles] of Object.entries(groups)) {
+    const permitted = roles.filter(role => menu.includes(role));
+    tile(group,permitted.length,group==='approvals'?'Approvals & allocation':'Gate operations',permitted.map(label).join(' · '));
+    if (currentGroup === group) {
+      $('roleTitle').textContent = $(group).querySelector('strong').textContent;
+      $('choices').replaceChildren(...permitted.map(role => {
+        const button = document.createElement('button');
+        button.textContent = label(role)+'  →';
+        button.onclick = () => route(group,role);
+        return button;
+      }));
+    }
+  }
+  if (visible.length % 2) visible[visible.length-1].classList.add('wide');
+  $('roles').querySelector('.tag').textContent=t('Staff access');
+  if (session && page.route !== 'home')
+    $('sectionTitle').textContent = label(page.role || (page.route==='request'?'Requisitioner':'Check Gate Pass Status'));
+}
 function translate(){
+  drawTiles();
   document.documentElement.lang=language;
   document.querySelectorAll('#auth button,#auth label,#auth option,#auth .tag,#auth p,#auth h2,#tools button,#dash h1,#dash .tag').forEach(el=>{
     if(['en','si','languageToggle'].includes(el.id)) return;
@@ -58,14 +100,15 @@ function show(id) {
 }
 function send() { post('setComponentValue',{dataType:'json',value: kind==='driver' ? {kind,language} : session ? {kind,language,token:session.access_token,...page,requestedRole} : {kind,language,token:''}}); }
 function route(name, role = '', tracking = '') {
+  currentGroup = "";
   page = {route:name, role, tracking, visit:page.visit+1};
   if (name === 'home') {
     $('identity').textContent = session.user.email;
-    show('dash');
+    drawTiles(); show('dash');
     $('dash').querySelector('h1').focus({preventScroll:true});
   } else {
     $('sectionTitle').textContent = role || (name === 'request' ? 'Vehicle requisition' : 'Gate pass status');
-    show('section');
+    drawTiles(); show('section');
   }
   send();
 }
@@ -102,6 +145,7 @@ function inputMode(next) {
 function reset() {
   generation++;
   clearTimeout(timer);
+  menu=[]; currentGroup="";
   session = null;
   page = {route:'home',visit:0};
   $('email').value = ''; $('number').value = '';
@@ -183,19 +227,18 @@ window.addEventListener('storage',e => { if (config && kind==='employee' && e.ke
 $('home').onclick = () => route('home');
 $('request').onclick = () => route('request');
 $('track').onsubmit = e => { e.preventDefault(); const n = $('number').value.trim(); if (n) route('status','',n); else $('number').focus(); };
-Object.entries(groups).forEach(([group,roles]) => {
+for (const group of Object.keys(groups)) {
   $(group).onclick = () => {
-    $('roleTitle').textContent = $(group).querySelector('strong').textContent;
-    $('choices').replaceChildren(...roles.map(role => {
-      const b = document.createElement('button');
-      b.textContent = role + '  →'; b.onclick = () => route(group,role); return b;
-    }));
-    show('roles'); $('roleTitle').focus({preventScroll:true});
+    currentGroup = group;
+    drawTiles();
+    show('roles');
+    $('roleTitle').focus({preventScroll:true});
   };
-});
+}
 window.addEventListener('message',e => {
   if (e.source !== parent || e.data?.type !== 'streamlit:render') return;
   origin = e.origin;
+  menu = e.data.args.menu || [];
   if (!config) { config = e.data.args; if (!config.driverActive) restore(); }
   if (e.data.args.driverActive && !driverActive) { driverActive=true; kind='driver'; $('sectionTitle').textContent=t('Driver'); show('section'); send(); }
   else if (!e.data.args.driverActive && driverActive) { driverActive=false; show('auth'); setKind('driver'); }
