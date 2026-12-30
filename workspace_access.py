@@ -18,6 +18,18 @@ GROUPS = {
 }
 
 
+def dashboard_access(role):
+    """The same permissions drive the tiles and the server-side route checks."""
+    approvals = GROUPS["approvals"]
+    if role == "Administrator":
+        return ["request", "status", *approvals, *GROUPS["operations"]]
+    if role == "Security":
+        return ["Security"]
+    if role in approvals:
+        return ["request", "status", role]
+    return ["request", "status"] if role == "Requisitioner" else []
+
+
 def company_email(value):
     address = str(value).strip().lower()
     local, separator, domain = address.partition("@")
@@ -68,7 +80,7 @@ def workspace_route():
     if not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co", url) or not key.startswith("sb_publishable_") or not config.get("service_role_key"):
         st.info(tr("Check Streamlit Secrets. The [employee_auth] section needs url, publishable_key (sb_publishable_…) and service_role_key. See README.md."))
         st.stop()
-    event = shell(url=url, apiKey=key, driverActive=bool(st.session_state.get("_driver_session")), key="workspace_shell", default=None)
+    event = shell(menu=st.session_state.get("_menu", []), url=url, apiKey=key, driverActive=bool(st.session_state.get("_driver_session")), key="workspace_shell", default=None)
     if isinstance(event, dict):
         st.session_state["language"] = "සිංහල" if event.get("language") == "si" else "English"
         if event.get("kind") == "driver":
@@ -106,39 +118,36 @@ def workspace_route():
         st.stop()
     from role_access import employee_role
     authorized = employee_role(email)
-    if event.get("requestedRole") and event["requestedRole"] != authorized:
-        st.error(tr("Your selected registration role is not authorized. Sign out and sign in with your assigned role.")); st.stop()
-    if not authorized:
-        st.error(tr("Account disabled.")); st.stop()
-    st.session_state["_employee_identity"] = email
+    allowed = dashboard_access(authorized)
+    mismatch = event.get("requestedRole") and event["requestedRole"] != authorized
+    if mismatch or not allowed:
+        clear_workflow()
+        st.session_state.pop("_dispatch", None)
+        st.error(tr("Your selected registration role is not authorized. Sign out and sign in with your assigned role." if mismatch else "Account disabled."))
+        st.stop()
+
     route = event.get("route")
     role = event.get("role", "")
     tracking = str(event.get("tracking", ""))[:100].strip().upper()
-    selection = (email, route, role, tracking, event.get("visit"))
+    selection = (email, authorized, route, role, tracking, event.get("visit"))
+    refresh_menu = st.session_state.get("_menu") != allowed
     if selection != st.session_state.get("_dispatch"):
         clear_workflow()
         st.session_state["_dispatch"] = selection
-        if route == "status" and tracking:
+        if route == "status" and route in allowed and tracking:
             st.session_state["requisitioner_status_request_id"] = tracking
             st.session_state["_lookup_once"] = True
+    st.session_state["_menu"] = allowed
     st.session_state["_employee_identity"] = email
-    allowed = {"Requisitioner": [], "Department Manager": ["Department Manager"], "Vehicle Allocator": ["Vehicle Allocator"], "HR Manager": ["HR Manager"], "Security": ["Security"], "Administrator": ["Department Manager", "Vehicle Allocator", "HR Manager", "Security", "Driver", "Administration"]}[authorized]
+    if refresh_menu:
+        st.rerun()
     if route == "home":
-        choices = (["Requisitioner", "Check Gate Pass Status"] if authorized != "Security" else []) + allowed
-        selected = st.radio("Dashboard / උපකරණ පුවරුව", choices, key="dashboard_choice", format_func=tr)
-        previous = st.session_state.get("_selected_section")
-        if previous != selected:
-            for k in list(st.session_state):
-                if k not in {"workspace_shell", "_verified", "_dispatch", "language", "login_kind", "dashboard_choice", "_employee_identity"}:
-                    del st.session_state[k]
-            st.session_state["_selected_section"] = selected
-        if selected == "Requisitioner": route = "request"
-        elif selected == "Check Gate Pass Status": route = "status"
-        else: role = selected; route = "approvals" if role in GROUPS["approvals"] else "operations"
-    if route in ("request", "status") and authorized != "Security":
+        st.stop()
+    if route in ("request", "status") and route in allowed:
         st.session_state.update(logged_in=True, role=EMPLOYEE, username=email, requisitioner_email=email)
         return route, EMPLOYEE
-    if route in GROUPS and role in GROUPS[route] and role in allowed:
+    if isinstance(route, str) and role in GROUPS.get(route, ()) and role in allowed:
         st.session_state.update(logged_in=True, role=role, username=email, user={})
         return route, role
+    st.warning("Access denied. Return to Dashboard.")
     st.stop()
