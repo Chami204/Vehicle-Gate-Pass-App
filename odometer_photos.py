@@ -20,9 +20,13 @@ def prepare_photo(data):
                 raise ValueError("Choose a photo under 40 megapixels.")
             source.draft("RGB", (2400, 2400))
             photo = ImageOps.exif_transpose(source)
-            photo.thumbnail((2400, 2400))
-            output = BytesIO()
-            photo.convert("RGB").save(output, format="JPEG", quality=88)
+            photo.thumbnail((1920, 1920))
+            photo = photo.convert("RGB")
+            for quality in (88, 82, 76):
+                output = BytesIO()
+                photo.save(output, format="JPEG", quality=quality, optimize=True)
+                if output.tell() <= 300_000:
+                    break
             return output.getvalue()
     except (OSError, Image.DecompressionBombError) as exc:
         raise ValueError("Choose a readable JPEG or PNG photo.") from exc
