@@ -68,17 +68,20 @@ def matches(password, stored):
 
 def driver_login():
     from datetime import datetime, timezone
-    st.header(tr('Driver Login'))
     session=st.session_state.get('_driver_session')
     if session:
         row=driver_record(session[0])
-        if not row or not hmac.compare_digest(row['password_hash'],session[1]):
-            st.session_state.pop('_driver_session',None); st.rerun()
+        from driver_device import valid,finish,issue,start
+        key=st.session_state.get('_remembered_driver')
+        if not row or row.get('session_version')!=session[1] or (key and not valid(row,key)):
+            finish()
         if st.button(tr('Sign out'),key='driver_out'):
-            for key in list(st.session_state):
-                if key not in {"workspace_shell", "_driver_attempt", "language"}:
-                    del st.session_state[key]
-            st.rerun()
+            if key:
+                db('driver_accounts','PATCH',{'id':'eq.'+row['id'],'device_public_key':'eq.'+key},
+                   {'device_public_key':None})
+            finish()
+        if key:
+            st.caption(('මතක තබාගන්නා අවසන් දිනය · ' if st.session_state.get('language')=='සිංහල' else 'Remembered until · ')+row['device_expires_at'][:10]+' UTC')
         change=row['must_change_password'] or st.checkbox(tr('Change password'))
         if change:
             with st.form('driver_change',clear_on_submit=True):
@@ -87,8 +90,13 @@ def driver_login():
                     if not matches(old,row['password_hash']) or len(new)<12 or new!=confirm or new==old: st.error(tr('Check your current password and use a different matching password of at least 12 characters.'))
                     else:
                         hashed=password_hash(new)
-                        result=db('driver_accounts','PATCH',{'id':'eq.'+row['id'],'password_hash':'eq.'+row['password_hash']},{'password_hash':hashed,'must_change_password':False,'password_changed_at':datetime.now(timezone.utc).isoformat()})
-                        if result: st.session_state['_driver_session']=(row['username'],hashed); st.rerun()
+                        result=db('driver_accounts','PATCH',{'id':'eq.'+row['id'],'session_version':'eq.'+session[1],'is_active':'eq.true'},{'password_hash':hashed,'must_change_password':False,'password_changed_at':datetime.now(timezone.utc).isoformat()})
+                        if result:
+                            pending=st.session_state.pop('_pending_device',None)
+                            if pending and issue(result[0],pending):
+                                start(result[0],pending)
+                                st.rerun()
+                            finish()
                         else: st.error(tr('Account changed. Sign in again.'))
             return None
         return {"username":row["username"], "driver_name":row["driver_name"]}
@@ -96,7 +104,6 @@ def driver_login():
 
 def manage_accounts(email):
     if employee_role(email)!='Administrator': st.stop()
-    st.header(tr('User & Role Management'))
     from workspace_access import company_email
     with st.form('employee_roles',clear_on_submit=True):
         address=st.text_input(tr('Employee email')); role=st.selectbox(tr('Role'),ROLES,index=None,format_func=tr); active=st.checkbox(tr('Active'),value=True)
@@ -120,6 +127,13 @@ def manage_accounts(email):
                     'role':'in.('+','.join(ROLES)+')','is_active':'eq.true'}, {'role':'Requisitioner'})
                 if updated: st.rerun()
                 else: st.warning('Account changed. Refresh and try again.')
+    with st.expander('Sign a driver out of all devices'):
+        targets=db('driver_accounts',params={'select':'id,username','order':'username'})
+        selected=st.selectbox('Driver account',[r['username'] for r in targets],index=None,key='revoke_driver')
+        if st.button('Revoke all driver sessions',disabled=not selected):
+            import uuid
+            db('driver_accounts','PATCH',{'username':'eq.'+selected},{'session_version':str(uuid.uuid4())})
+            st.success('Revoked. This driver must sign in again.')
     with st.form('driver_admin',clear_on_submit=True):
         name=st.text_input(tr('Driver name')); username=st.text_input(tr('Driver username')).strip().lower(); password=st.text_input(tr('Temporary password (leave blank to retain existing password)'),type='password'); active=st.checkbox(tr('Driver active'),value=True)
         if st.form_submit_button(tr('Save driver account')):
