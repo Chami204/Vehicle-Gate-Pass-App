@@ -881,18 +881,20 @@ def requisitioner_status_checker():
         "your vehicle request.")
     )
 
-    request_id = st.text_input(
-        tr("Request ID"),
-        placeholder="Example: VGP-20260821-ABC123",
-        key="requisitioner_status_request_id",
-    ).strip()
+    with st.form("status_form", border=False, enter_to_submit=False):
+        request_id = st.text_input(
+            tr("Request ID"),
+            placeholder="Example: VGP-20260821-ABC123",
+            key="requisitioner_status_request_id",
+        ).strip()
 
-    open_from_dashboard = st.session_state.pop("_lookup_once", False)
-    if st.button(
-        tr("🔎 Check Status"),
-        type="primary",
-        key="check_requisitioner_status",
-    ) or open_from_dashboard:
+        open_from_dashboard = st.session_state.pop("_lookup_once", False)
+        checked = st.form_submit_button(
+            tr("🔎 Check Status"),
+            type="primary",
+            key="check_requisitioner_status",
+        )
+    if checked or open_from_dashboard:
 
         if not request_id:
 
@@ -1233,7 +1235,7 @@ def employee_portal():
         return
 
     with st.form(
-        "vehicle_request_form"
+        "vehicle_request_form", enter_to_submit=False
     ):
 
         col1, col2 = st.columns(2)
@@ -1629,109 +1631,110 @@ def manager_portal():
                     "for this requested time.")
                 )
 
-            reason = st.text_input(
-                tr("Remarks / rejection reason"),
-                key=f"manager_reason_{request_id}",
-            )
+            with st.form(f"manager_form_{request_id}", border=False, enter_to_submit=False):
+                reason = st.text_input(
+                    tr("Remarks / rejection reason"),
+                    key=f"manager_reason_{request_id}",
+                )
 
-            col_a, col_b = st.columns(2)
+                col_a, col_b = st.columns(2)
 
-            with col_a:
+                with col_a:
 
-                if st.button(
-                    tr("Approve"),
-                    key=f"manager_approve_{request_id}",
-                ):
+                    if st.form_submit_button(
+                        tr("Approve"),
+                        key=f"manager_approve_{request_id}",
+                    ):
 
-                    update_request(
-                        request_id,
-                        {
-                            "status":
-                                "Pending Vehicle Allocation",
+                        update_request(
+                            request_id,
+                            {
+                                "status":
+                                    "Pending Vehicle Allocation",
 
-                            "manager_decision":
-                                "Approved",
+                                "manager_decision":
+                                    "Approved",
 
-                            "manager_approved_by":
-                                username,
+                                "manager_approved_by":
+                                    username,
 
-                            "manager_approved_at":
-                                now_str(),
-                        },
-                    )
+                                "manager_approved_at":
+                                    now_str(),
+                            },
+                        )
 
-                    allocator_email = (
-                        get_allocator_email()
-                    )
+                        allocator_email = (
+                            get_allocator_email()
+                        )
 
-                    if allocator_email:
+                        if allocator_email:
 
-                        send_email(
-                            subject=(
-                                f"Vehicle Allocation Required - "
-                                f"{request_id}"
-                            ),
+                            send_email(
+                                subject=(
+                                    f"Vehicle Allocation Required - "
+                                    f"{request_id}"
+                                ),
 
-                            body=(
-                                f"A vehicle request is awaiting allocation.\n\n"
-                                f"Request ID: {request_id}\n"
-                                f"Employee: "
-                                f"{row.get('requisitioner_name', '')}\n"
-                                f"Department: "
-                                f"{row.get('department', '')}\n"
-                                f"Date: "
-                                f"{row.get('travel_date', '')}\n"
-                                f"Requested Time: "
-                                f"{row.get('start_time', '')} - "
-                                f"{row.get('end_time', '')}\n\n"
-                                f"Please log in to the Vehicle "
-                                f"Gate Pass System."
-                            ),
+                                body=(
+                                    f"A vehicle request is awaiting allocation.\n\n"
+                                    f"Request ID: {request_id}\n"
+                                    f"Employee: "
+                                    f"{row.get('requisitioner_name', '')}\n"
+                                    f"Department: "
+                                    f"{row.get('department', '')}\n"
+                                    f"Date: "
+                                    f"{row.get('travel_date', '')}\n"
+                                    f"Requested Time: "
+                                    f"{row.get('start_time', '')} - "
+                                    f"{row.get('end_time', '')}\n\n"
+                                    f"Please log in to the Vehicle "
+                                    f"Gate Pass System."
+                                ),
 
-                            recipient=allocator_email,
+                                recipient=allocator_email,
+                            )
+
+
+                        st.success(
+                            tr("Request approved and sent "
+                            "to the Vehicle Allocator.")
+                        )
+
+                        st.rerun()
+
+                with col_b:
+
+                    if st.form_submit_button(
+                        tr("Reject"),
+                        key=f"manager_reject_{request_id}",
+                    ):
+
+                        update_request(
+                            request_id,
+                            {
+                                "status":
+                                    "Rejected by Department Manager",
+
+                                "manager_decision":
+                                    "Rejected",
+
+                                "manager_approved_by":
+                                    username,
+
+                                "manager_approved_at":
+                                    now_str(),
+
+                                "rejection_reason":
+                                    reason,
+                            },
                         )
 
 
-                    st.success(
-                        tr("Request approved and sent "
-                        "to the Vehicle Allocator.")
-                    )
+                        st.warning(
+                            tr("Request rejected.")
+                        )
 
-                    st.rerun()
-
-            with col_b:
-
-                if st.button(
-                    tr("Reject"),
-                    key=f"manager_reject_{request_id}",
-                ):
-
-                    update_request(
-                        request_id,
-                        {
-                            "status":
-                                "Rejected by Department Manager",
-
-                            "manager_decision":
-                                "Rejected",
-
-                            "manager_approved_by":
-                                username,
-
-                            "manager_approved_at":
-                                now_str(),
-
-                            "rejection_reason":
-                                reason,
-                        },
-                    )
-
-
-                    st.warning(
-                        tr("Request rejected.")
-                    )
-
-                    st.rerun()
+                        st.rerun()
 
 
 # ============================================================
@@ -1759,6 +1762,9 @@ def vehicle_allocator_portal():
         f"Vehicle Allocator: "
         f"{user.get('name', username)}"
     )
+
+    from booking_calendar import booking_calendar
+    booking_calendar()
 
     dataframe = get_gatepasses()
 
@@ -2032,142 +2038,143 @@ def vehicle_allocator_portal():
                 f"{allocator_end_dt.strftime('%H:%M')}"
             )
 
-            remarks = st.text_input(
-                tr("Allocation remarks"),
-                key=f"allocator_remarks_{request_id}",
-            )
+            with st.form(f"allocate_form_{request_id}", border=False, enter_to_submit=False):
+                remarks = st.text_input(
+                    tr("Allocation remarks"),
+                    key=f"allocator_remarks_{request_id}",
+                )
 
-            if st.button(
-                tr("Allocate Vehicle & Send to HR"),
-                type="primary",
-                key=f"allocate_vehicle_{request_id}",
-            ):
-
-
-                if not vehicle_is_available(
-                    selected_vehicle_number,
-                    travel_date,
-                    allocator_start_dt,
-                    allocator_end_dt,
-                    exclude_request_id=request_id,
+                if st.form_submit_button(
+                    tr("Allocate Vehicle & Send to HR"),
+                    type="primary",
+                    key=f"allocate_vehicle_{request_id}",
                 ):
 
-                    st.error(
-                        tr("This vehicle has just been allocated "
-                        "to another request. Please select another vehicle.")
+
+                    if not vehicle_is_available(
+                        selected_vehicle_number,
+                        travel_date,
+                        allocator_start_dt,
+                        allocator_end_dt,
+                        exclude_request_id=request_id,
+                    ):
+
+                        st.error(
+                            tr("This vehicle has just been allocated "
+                            "to another request. Please select another vehicle.")
+                        )
+
+                        st.rerun()
+
+                    driver_info = (
+                        vehicle_driver(
+                            selected_vehicle_number
+                        )
+                        or {}
+                    )
+
+                    update_request(
+                        request_id,
+                        {
+                            "status":
+                                "Pending HR",
+                                    "change_note": remarks,
+
+                            "start_time":
+                                allocator_start_dt.strftime(
+                                    "%H:%M"
+                                ),
+
+                            "end_time":
+                                allocator_end_dt.strftime(
+                                    "%H:%M"
+                                ),
+
+                            "vehicle_number":
+                                selected_vehicle_number,
+
+                            "driver_username":
+                                driver_info.get(
+                                    "driver_username",
+                                    "",
+                                ),
+
+                            "driver_name":
+                                driver_info.get(
+                                    "driver_name",
+                                    "",
+                                ),
+                        },
+                    )
+
+                    hr_email = get_hr_email()
+
+                    if hr_email:
+
+                        email_sent = send_email(
+                            subject=(
+                                f"Vehicle Gate Pass Awaiting HR Approval - "
+                                f"{request_id}"
+                            ),
+
+                            body=(
+                                f"A vehicle has been allocated and the request "
+                                f"is now awaiting HR approval.\n\n"
+
+                                f"Request ID: {request_id}\n"
+                                f"Employee: "
+                                f"{row.get('requisitioner_name', '')}\n"
+                                f"Department: "
+                                f"{row.get('department', '')}\n"
+                                f"Destination: "
+                                f"{row.get('destination', '')}\n"
+                                f"Purpose: "
+                                f"{row.get('purpose', '')}\n\n"
+
+                                f"Travel Date: "
+                                f"{row.get('travel_date', '')}\n"
+                                f"Confirmed Departure: "
+                                f"{allocator_start_dt.strftime('%H:%M')}\n"
+                                f"Confirmed Return: "
+                                f"{allocator_end_dt.strftime('%H:%M')}\n\n"
+
+                                f"Vehicle Number: "
+                                f"{selected_vehicle_number}\n"
+                                f"Vehicle Type: "
+                                f"{selected_vehicle.get('vehicle_type', '')}\n"
+                                f"Fixed Driver: "
+                                f"{driver_info.get('driver_name', '')}\n"
+                                f"Driver Username: "
+                                f"{driver_info.get('driver_username', '')}\n\n"
+
+                                f"Please log in to the Vehicle Gate Pass "
+                                f"Management System and review the request."
+                            ),
+
+                            recipient=hr_email,
+                        )
+
+                        if not email_sent:
+
+                            st.warning(
+                                tr("Vehicle allocation was successful, but "
+                                "the email to HR could not be sent.")
+                            )
+
+                    else:
+
+                        st.warning(
+                            tr("Vehicle allocation was successful, but no active "
+                            "HR Manager email address was found.")
+                        )
+
+
+                    st.success(
+                        tr("Vehicle allocated successfully "
+                        "and request sent to HR.")
                     )
 
                     st.rerun()
-
-                driver_info = (
-                    vehicle_driver(
-                        selected_vehicle_number
-                    )
-                    or {}
-                )
-
-                update_request(
-                    request_id,
-                    {
-                        "status":
-                            "Pending HR",
-                                "change_note": remarks,
-
-                        "start_time":
-                            allocator_start_dt.strftime(
-                                "%H:%M"
-                            ),
-
-                        "end_time":
-                            allocator_end_dt.strftime(
-                                "%H:%M"
-                            ),
-
-                        "vehicle_number":
-                            selected_vehicle_number,
-
-                        "driver_username":
-                            driver_info.get(
-                                "driver_username",
-                                "",
-                            ),
-
-                        "driver_name":
-                            driver_info.get(
-                                "driver_name",
-                                "",
-                            ),
-                    },
-                )
-
-                hr_email = get_hr_email()
-
-                if hr_email:
-
-                    email_sent = send_email(
-                        subject=(
-                            f"Vehicle Gate Pass Awaiting HR Approval - "
-                            f"{request_id}"
-                        ),
-
-                        body=(
-                            f"A vehicle has been allocated and the request "
-                            f"is now awaiting HR approval.\n\n"
-
-                            f"Request ID: {request_id}\n"
-                            f"Employee: "
-                            f"{row.get('requisitioner_name', '')}\n"
-                            f"Department: "
-                            f"{row.get('department', '')}\n"
-                            f"Destination: "
-                            f"{row.get('destination', '')}\n"
-                            f"Purpose: "
-                            f"{row.get('purpose', '')}\n\n"
-
-                            f"Travel Date: "
-                            f"{row.get('travel_date', '')}\n"
-                            f"Confirmed Departure: "
-                            f"{allocator_start_dt.strftime('%H:%M')}\n"
-                            f"Confirmed Return: "
-                            f"{allocator_end_dt.strftime('%H:%M')}\n\n"
-
-                            f"Vehicle Number: "
-                            f"{selected_vehicle_number}\n"
-                            f"Vehicle Type: "
-                            f"{selected_vehicle.get('vehicle_type', '')}\n"
-                            f"Fixed Driver: "
-                            f"{driver_info.get('driver_name', '')}\n"
-                            f"Driver Username: "
-                            f"{driver_info.get('driver_username', '')}\n\n"
-
-                            f"Please log in to the Vehicle Gate Pass "
-                            f"Management System and review the request."
-                        ),
-
-                        recipient=hr_email,
-                    )
-
-                    if not email_sent:
-
-                        st.warning(
-                            tr("Vehicle allocation was successful, but "
-                            "the email to HR could not be sent.")
-                        )
-
-                else:
-
-                    st.warning(
-                        tr("Vehicle allocation was successful, but no active "
-                        "HR Manager email address was found.")
-                    )
-
-
-                st.success(
-                    tr("Vehicle allocated successfully "
-                    "and request sent to HR.")
-                )
-
-                st.rerun()
 
     # ========================================================
 def hr_portal():
@@ -2264,147 +2271,148 @@ def hr_portal():
                         tr("Vehicle Allocated")
                     )
 
-                reason = st.text_input(
-                    tr("HR remarks / rejection reason"),
-                    key=f"hr_reason_{request_id}",
-                )
+                with st.form(f"hr_form_{request_id}", border=False, enter_to_submit=False):
+                    reason = st.text_input(
+                        tr("HR remarks / rejection reason"),
+                        key=f"hr_reason_{request_id}",
+                    )
 
-                col_a, col_b = st.columns(2)
+                    col_a, col_b = st.columns(2)
 
-                with col_a:
+                    with col_a:
 
-                    if st.button(
-                        tr("HR Approve"),
-                        key=f"hr_approve_{request_id}",
-                    ):
+                        if st.form_submit_button(
+                            tr("HR Approve"),
+                            key=f"hr_approve_{request_id}",
+                        ):
 
-                        update_request(
-                            request_id,
-                            {
-                                "status":
-                                    "Pending Security",
+                            update_request(
+                                request_id,
+                                {
+                                    "status":
+                                        "Pending Security",
 
-                                "hr_decision":
-                                    "Approved",
+                                    "hr_decision":
+                                        "Approved",
 
-                                "hr_approved_by":
-                                    username,
+                                    "hr_approved_by":
+                                        username,
 
-                                "hr_approved_at":
-                                    now_str(),
-                            },
-                        )
-
-                        security_email = (
-                            get_security_email()
-                        )
-
-                        if security_email:
-
-                            email_sent = send_email(
-                                subject=(
-                                    f"Vehicle Gate Pass Approved - "
-                                    f"{request_id}"
-                                ),
-
-                                body=(
-                                    f"A vehicle gate pass has been approved "
-                                    f"by HR and is now awaiting Security action.\n\n"
-
-                                    f"Request ID: {request_id}\n"
-                                    f"Employee: "
-                                    f"{row.get('requisitioner_name', '')}\n"
-                                    f"Department: "
-                                    f"{row.get('department', '')}\n"
-                                    f"Destination: "
-                                    f"{row.get('destination', '')}\n"
-                                    f"Purpose: "
-                                    f"{row.get('purpose', '')}\n\n"
-
-                                    f"Travel Date: "
-                                    f"{row.get('travel_date', '')}\n"
-                                    f"Departure Time: "
-                                    f"{row.get('start_time', '')}\n"
-                                    f"Return Time: "
-                                    f"{row.get('end_time', '')}\n\n"
-
-                                    f"Vehicle Number: "
-                                    f"{row.get('vehicle_number', '')}\n"
-                                    f"Vehicle Type: "
-                                    f"{row.get('vehicle_type', '')}\n"
-                                    f"Fixed Driver: "
-                                    f"{row.get('driver_name', '')}\n"
-                                    f"Driver Username: "
-                                    f"{row.get('driver_username', '')}\n\n"
-
-                                    f"HR Approved By: {username}\n"
-                                    f"HR Approved At: {now_str()}\n\n"
-
-                                    "Please log in to the Vehicle Gate Pass "
-                                    "Management System and verify/release "
-                                    "the vehicle when appropriate."
-                                ),
-
-                                recipient=security_email,
+                                    "hr_approved_at":
+                                        now_str(),
+                                },
                             )
 
-                            if not email_sent:
+                            security_email = (
+                                get_security_email()
+                            )
 
-                                st.warning(
-                                    tr("HR approval was successful, but the "
-                                    "email notification to Security could "
-                                    "not be sent.")
+                            if security_email:
+
+                                email_sent = send_email(
+                                    subject=(
+                                        f"Vehicle Gate Pass Approved - "
+                                        f"{request_id}"
+                                    ),
+
+                                    body=(
+                                        f"A vehicle gate pass has been approved "
+                                        f"by HR and is now awaiting Security action.\n\n"
+
+                                        f"Request ID: {request_id}\n"
+                                        f"Employee: "
+                                        f"{row.get('requisitioner_name', '')}\n"
+                                        f"Department: "
+                                        f"{row.get('department', '')}\n"
+                                        f"Destination: "
+                                        f"{row.get('destination', '')}\n"
+                                        f"Purpose: "
+                                        f"{row.get('purpose', '')}\n\n"
+
+                                        f"Travel Date: "
+                                        f"{row.get('travel_date', '')}\n"
+                                        f"Departure Time: "
+                                        f"{row.get('start_time', '')}\n"
+                                        f"Return Time: "
+                                        f"{row.get('end_time', '')}\n\n"
+
+                                        f"Vehicle Number: "
+                                        f"{row.get('vehicle_number', '')}\n"
+                                        f"Vehicle Type: "
+                                        f"{row.get('vehicle_type', '')}\n"
+                                        f"Fixed Driver: "
+                                        f"{row.get('driver_name', '')}\n"
+                                        f"Driver Username: "
+                                        f"{row.get('driver_username', '')}\n\n"
+
+                                        f"HR Approved By: {username}\n"
+                                        f"HR Approved At: {now_str()}\n\n"
+
+                                        "Please log in to the Vehicle Gate Pass "
+                                        "Management System and verify/release "
+                                        "the vehicle when appropriate."
+                                    ),
+
+                                    recipient=security_email,
                                 )
 
-                        else:
+                                if not email_sent:
 
-                            st.warning(
-                                tr("HR approval was successful, but no active "
-                                "Security user email address was found "
-                                "in User & Role Management.")
+                                    st.warning(
+                                        tr("HR approval was successful, but the "
+                                        "email notification to Security could "
+                                        "not be sent.")
+                                    )
+
+                            else:
+
+                                st.warning(
+                                    tr("HR approval was successful, but no active "
+                                    "Security user email address was found "
+                                    "in User & Role Management.")
+                                )
+
+
+                            st.success(
+                                tr("Request approved by HR "
+                                "and sent to Security.")
+                            )
+
+                            st.rerun()
+
+                    with col_b:
+
+                        if st.form_submit_button(
+                            tr("HR Reject"),
+                            key=f"hr_reject_{request_id}",
+                        ):
+
+                            update_request(
+                                request_id,
+                                {
+                                    "status":
+                                        "Rejected by HR",
+
+                                    "hr_decision":
+                                        "Rejected",
+
+                                    "hr_approved_by":
+                                        username,
+
+                                    "hr_approved_at":
+                                        now_str(),
+
+                                    "rejection_reason":
+                                        reason,
+                                },
                             )
 
 
-                        st.success(
-                            tr("Request approved by HR "
-                            "and sent to Security.")
-                        )
+                            st.warning(
+                                tr("Request rejected.")
+                            )
 
-                        st.rerun()
-
-                with col_b:
-
-                    if st.button(
-                        tr("HR Reject"),
-                        key=f"hr_reject_{request_id}",
-                    ):
-
-                        update_request(
-                            request_id,
-                            {
-                                "status":
-                                    "Rejected by HR",
-
-                                "hr_decision":
-                                    "Rejected",
-
-                                "hr_approved_by":
-                                    username,
-
-                                "hr_approved_at":
-                                    now_str(),
-
-                                "rejection_reason":
-                                    reason,
-                            },
-                        )
-
-
-                        st.warning(
-                            tr("Request rejected.")
-                        )
-
-                        st.rerun()
+                            st.rerun()
 
     st.divider()
 
@@ -2616,32 +2624,33 @@ def security_portal():
 
                 show_reading(row, "start")
 
-                mileage_remarks = st.text_input(
-                    tr("Starting mileage verification remarks"),
-                    key=f"start_mileage_remarks_{request_id}",
-                )
-
-                if st.button(
-                    tr("Verify Starting Mileage & Allow Trip"),
-                    key=f"verify_start_mileage_{request_id}",
-                ):
-
-                    update_request(
-                        request_id,
-                        {
-                            "status":
-                                "Trip In Progress",
-                                "change_note": mileage_remarks,
-                        },
+                with st.form(f"verify_start_form_{request_id}", border=False, enter_to_submit=False):
+                    mileage_remarks = st.text_input(
+                        tr("Starting mileage verification remarks"),
+                        key=f"start_mileage_remarks_{request_id}",
                     )
 
+                    if st.form_submit_button(
+                        tr("Verify Starting Mileage & Allow Trip"),
+                        key=f"verify_start_mileage_{request_id}",
+                    ):
 
-                    st.success(
-                        tr("Starting mileage verified. "
-                        "Driver can now start the trip.")
-                    )
+                        update_request(
+                            request_id,
+                            {
+                                "status":
+                                    "Trip In Progress",
+                                    "change_note": mileage_remarks,
+                            },
+                        )
 
-                    st.rerun()
+
+                        st.success(
+                            tr("Starting mileage verified. "
+                            "Driver can now start the trip.")
+                        )
+
+                        st.rerun()
 
     st.divider()
 
@@ -2705,37 +2714,38 @@ def security_portal():
                 show_reading(row, "start")
                 show_reading(row, "end")
 
-                remarks = st.text_input(
-                    tr("Verification remarks"),
-                    key=f"security_verify_reason_{request_id}",
-                )
-
-                if st.button(
-                    tr("Verify & Close Trip"),
-                    key=f"security_verify_{request_id}",
-                ):
-
-                    update_request(
-                        request_id,
-                        {
-                            "status":
-                                "Completed",
-                                "change_note": remarks,
-
-                            "security_verified_by":
-                                username,
-
-                            "security_verified_at":
-                                now_str(),
-                        },
+                with st.form(f"verify_end_form_{request_id}", border=False, enter_to_submit=False):
+                    remarks = st.text_input(
+                        tr("Verification remarks"),
+                        key=f"security_verify_reason_{request_id}",
                     )
 
+                    if st.form_submit_button(
+                        tr("Verify & Close Trip"),
+                        key=f"security_verify_{request_id}",
+                    ):
 
-                    st.success(
-                        tr("Trip verified and closed.")
-                    )
+                        update_request(
+                            request_id,
+                            {
+                                "status":
+                                    "Completed",
+                                    "change_note": remarks,
 
-                    st.rerun()
+                                "security_verified_by":
+                                    username,
+
+                                "security_verified_at":
+                                    now_str(),
+                            },
+                        )
+
+
+                        st.success(
+                            tr("Trip verified and closed.")
+                        )
+
+                        st.rerun()
 
 
 # ============================================================
@@ -2990,60 +3000,61 @@ def driver_portal():
 
             if status == "Vehicle Released":
 
-                start_mileage = st.number_input(
-                    "Starting mileage (km)",
-                    min_value=0.0,
-                    step=1.0,
-                    key=f"start_mileage_{request_id}",
-                )
-
                 photo = select_photo(request_id, "start")
-
-                if st.button(
-                    tr("Save starting mileage and photo"),
-                    disabled=photo is None,
-                    key=f"start_trip_{request_id}",
-                ):
-
-                    if start_mileage <= 0:
-
-                        st.error(
-                            tr("Please enter the starting mileage.")
-                        )
-
-                    else:
-
-                        try:
-                            with st.spinner("Saving odometer photo to Google Drive…"):
-                                attachment = photo_update(row, "start", start_mileage, photo)
-                        except ValueError as exc:
-                            st.error(str(exc))
-                            continue
-                        except Exception:
-                            st.error(tr("Photo upload failed. Check the shared drive connection and try again."))
-                            continue
-
-                        update_request(
-                            request_id,
-                            {
-                                **attachment,
-                                "status":
-                                    "Pending Security Start Mileage Verification",
-
-                                "start_mileage":
-                                    start_mileage,
-
-                                "driver_started_at":
-                                    now_str(),
-                            },
-                        )
+                with st.form(f"mileage_start_{request_id}", border=False, enter_to_submit=False):
+                    start_mileage = st.number_input(
+                        "Starting mileage (km)",
+                        min_value=0.0,
+                        step=1.0,
+                        key=f"start_mileage_{request_id}",
+                    )
 
 
-                        st.success(
-                            tr("Trip started.")
-                        )
+                    if st.form_submit_button(
+                        tr("Save starting mileage and photo"),
+                        disabled=photo is None,
+                        key=f"start_trip_{request_id}",
+                    ):
 
-                        st.rerun()
+                        if start_mileage <= 0:
+
+                            st.error(
+                                tr("Please enter the starting mileage.")
+                            )
+
+                        else:
+
+                            try:
+                                with st.spinner("Saving odometer photo to Google Drive…"):
+                                    attachment = photo_update(row, "start", start_mileage, photo)
+                            except ValueError as exc:
+                                st.error(str(exc))
+                                continue
+                            except Exception:
+                                st.error(tr("Photo upload failed. Check the shared drive connection and try again."))
+                                continue
+
+                            update_request(
+                                request_id,
+                                {
+                                    **attachment,
+                                    "status":
+                                        "Pending Security Start Mileage Verification",
+
+                                    "start_mileage":
+                                        start_mileage,
+
+                                    "driver_started_at":
+                                        now_str(),
+                                },
+                            )
+
+
+                            st.success(
+                                tr("Trip started.")
+                            )
+
+                            st.rerun()
 
             elif status == "Pending Security Start Mileage Verification":
 
@@ -3080,70 +3091,71 @@ def driver_portal():
                     f"{start_value:g} km"
                 )
 
-                end_mileage = st.number_input(
-                    "Ending mileage (km)",
-                    min_value=start_value,
-                    step=1.0,
-                    key=f"end_mileage_{request_id}",
-                )
-
                 photo = select_photo(request_id, "end")
-
-                if st.button(
-                    tr("Save ending photo and complete trip"),
-                    disabled=photo is None,
-                    key=f"complete_trip_{request_id}",
-                ):
-
-                    if end_mileage < start_value:
-
-                        st.error(
-                            tr("Ending mileage cannot be less "
-                            "than starting mileage.")
-                        )
-
-                    else:
-
-                        distance = (
-                            end_mileage
-                            - start_value
-                        )
-
-                        try:
-                            with st.spinner("Saving odometer photo to Google Drive…"):
-                                attachment = photo_update(row, "end", end_mileage, photo)
-                        except ValueError as exc:
-                            st.error(str(exc))
-                            continue
-                        except Exception:
-                            st.error(tr("Photo upload failed. Check the shared drive connection and try again."))
-                            continue
-
-                        update_request(
-                            request_id,
-                            {
-                                **attachment,
-                                "status":
-                                    "Pending Security Verification",
-
-                                "end_mileage":
-                                    end_mileage,
-
-                                "distance_km":
-                                    distance,
-
-                                "driver_completed_at":
-                                    now_str(),
-                            },
-                        )
+                with st.form(f"mileage_end_{request_id}", border=False, enter_to_submit=False):
+                    end_mileage = st.number_input(
+                        "Ending mileage (km)",
+                        min_value=start_value,
+                        step=1.0,
+                        key=f"end_mileage_{request_id}",
+                    )
 
 
-                        st.success(
-                            tr("Trip completed and sent to Security "
-                            "for verification.")
-                        )
+                    if st.form_submit_button(
+                        tr("Save ending photo and complete trip"),
+                        disabled=photo is None,
+                        key=f"complete_trip_{request_id}",
+                    ):
 
-                        st.rerun()
+                        if end_mileage < start_value:
+
+                            st.error(
+                                tr("Ending mileage cannot be less "
+                                "than starting mileage.")
+                            )
+
+                        else:
+
+                            distance = (
+                                end_mileage
+                                - start_value
+                            )
+
+                            try:
+                                with st.spinner("Saving odometer photo to Google Drive…"):
+                                    attachment = photo_update(row, "end", end_mileage, photo)
+                            except ValueError as exc:
+                                st.error(str(exc))
+                                continue
+                            except Exception:
+                                st.error(tr("Photo upload failed. Check the shared drive connection and try again."))
+                                continue
+
+                            update_request(
+                                request_id,
+                                {
+                                    **attachment,
+                                    "status":
+                                        "Pending Security Verification",
+
+                                    "end_mileage":
+                                        end_mileage,
+
+                                    "distance_km":
+                                        distance,
+
+                                    "driver_completed_at":
+                                        now_str(),
+                                },
+                            )
+
+
+                            st.success(
+                                tr("Trip completed and sent to Security "
+                                "for verification.")
+                            )
+
+                            st.rerun()
 
             else:
 
@@ -3181,6 +3193,14 @@ def admin_portal():
     photo_configuration_status()
     management()
 
+    history = st.expander(tr("Gate pass records and downloads"), key="admin_history_panel", on_change="rerun")
+    if not history.open:
+        return
+    with history:
+        render_admin_history()
+
+
+def render_admin_history():
     dataframe = get_gatepasses()
 
     if dataframe.empty:
@@ -3421,7 +3441,8 @@ def admin_portal():
 def main():
     mobile_css = (ASSETS / "mobile.css").read_text(encoding="utf-8")
     st.markdown(f"<style>{mobile_css}</style>", unsafe_allow_html=True)
-    from role_access import driver_login, manage_accounts
+    from role_access import driver_login, manage_accounts, begin_render
+    begin_render()
     fleet.cache_clear()
     schedule.cache_clear()
     section, role = workspace_route()
@@ -3473,7 +3494,6 @@ def main():
                     tr("Data refreshed.")
                 )
 
-                st.rerun()
 
         if role == "Employee / Requisitioner":
             with st.container(key="requisitioner_form"):
