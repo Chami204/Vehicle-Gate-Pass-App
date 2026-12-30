@@ -1,5 +1,6 @@
 from language_ui import tr
 """Server-only role and driver account access. Never expose the service key."""
+from contextvars import ContextVar
 import hashlib
 import hmac
 import secrets
@@ -8,13 +9,29 @@ import streamlit as st
 
 ROLES = ['Department Manager','Vehicle Allocator','HR Manager','Security']
 
+# A script rerun gets its own lookup cache. Never share user data across sessions.
+_reads = ContextVar("render_reads", default=None)
+
+def begin_render():
+    _reads.set({})
+
 def db(table, method='GET', params=None, data=None, raise_error=False):
+    cache = _reads.get()
+    lookup = (table,tuple(sorted((params or {}).items())))
+    reusable = method == 'GET' and table in {'authorized_roles','departments','vehicles','plants'}
+    if cache is not None:
+        if reusable and lookup in cache:
+            return cache[lookup]
+        if method != 'GET':
+            cache.clear()
     cfg = st.secrets['employee_auth']
     key = cfg['service_role_key']
     headers = {'apikey':key,'Prefer':'return=representation'}
     if not key.startswith('sb_secret_'):headers['Authorization']='Bearer '+key
     try:
-        response = requests.request(method, cfg['url'].rstrip('/')+'/rest/v1/'+table, headers=headers, params=params, json=data, timeout=15)
+        if "_supabase_http" not in st.session_state:
+            st.session_state["_supabase_http"] = requests.Session()
+        response = st.session_state["_supabase_http"].request(method, cfg['url'].rstrip('/')+'/rest/v1/'+table, headers=headers, params=params, json=data, timeout=15)
         response.raise_for_status()
     except requests.RequestException as error:
         if raise_error: raise
@@ -23,7 +40,10 @@ def db(table, method='GET', params=None, data=None, raise_error=False):
         status = error.response.status_code if error.response is not None else 'connection'
         st.error(f"Supabase {table} ({status}). Check the project URL, server key and role-security.sql.")
         st.stop()
-    return response.json() if response.content else []
+    result = response.json() if response.content else []
+    if reusable and cache is not None:
+        cache[lookup] = result
+    return result
 
 def employee_role(email):
     rows = db('authorized_roles', params={'email':'eq.'+email,'select':'role,is_active'})
