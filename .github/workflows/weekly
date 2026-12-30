@@ -1,0 +1,46 @@
+name: Weekly gate pass
+on:
+  schedule:
+    - cron: '30 2 * * 1'
+    - cron: '30 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      monday:
+        description: Previous Monday YYYY-MM-DD (optional)
+        required: false
+      resend:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency: weekly-gate-pass
+jobs:
+  report:
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_WEEKLY_REPORTS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install openpyxl requests google-api-python-client google-auth
+      - name: Generate and deliver
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          DRIVE_CREDENTIALS: ${{ secrets.DRIVE_CREDENTIALS }}
+          DRIVE_OWNER: ${{ secrets.DRIVE_OWNER }}
+          REPORT_FOLDER_ID: ${{ secrets.REPORT_FOLDER_ID }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST || 'smtp.gmail.com' }}
+          MONDAY: ${{ inputs.monday }}
+          RESEND: ${{ inputs.resend }}
+        run: |
+          args=()
+          if [[ -n "$MONDAY" ]]; then args+=(--week "$MONDAY"); fi
+          if [[ "$RESEND" == "true" ]]; then args+=(--resend); fi
+          python weekly.py "${args[@]}"
