@@ -1,9 +1,7 @@
 streamlit==1.69.0
 pandas
-gspread
 google-auth
 openpyxl
-
 google-api-python-client>=2,<3
 Pillow>=9.1
 requests>=2.31,<3
