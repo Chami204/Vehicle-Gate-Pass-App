@@ -100,3 +100,75 @@
     }
   }
 }
+
+/* Shared workspace palette, scoped below the dashboard component. */
+.st-key-portal_content {
+  width:100%; max-width:920px; margin-inline:auto;
+  --ink:#102d48; --muted:#426079; --edge:#cadbe7;
+  --sky:#e7f3fa; --mint:#e2f2f1; --iris:#ecedfa;
+}
+.st-key-portal_content h1.portal-title {
+  background:repeating-linear-gradient(117deg,transparent 0 12px,#ffffff10 12px 14px) right / 33% 100% no-repeat,
+    linear-gradient(125deg,#092b50,#115c83,#243b73);
+  color:white; border-radius:20px; margin:0; padding:clamp(20px,4vw,32px);
+  font:750 clamp(21px,4vw,30px)/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  letter-spacing:-.02em; overflow-wrap:anywhere;
+}
+.st-key-portal_content :is(.st-key-progress_card,.st-key-vehicle_card,.st-key-details_card) {
+  box-sizing:border-box; border:1px solid var(--edge); border-radius:20px;
+  padding:clamp(16px,3.2vw,28px); color:var(--ink); gap:.85rem;
+  box-shadow:0 5px 16px #1b47690a;
+}
+.st-key-progress_card {background:var(--iris)}
+.st-key-vehicle_card {background:var(--mint)}
+.st-key-details_card {background:var(--sky)}
+.st-key-portal_content :is(.st-key-progress_card,.st-key-vehicle_card,.st-key-details_card) h3 {
+  margin:0; padding:0; font-size:clamp(20px,3.1vw,26px); color:var(--ink); letter-spacing:-.02em;
+}
+.st-key-vehicle_card [data-testid=stCaptionContainer] p {color:var(--muted)}
+.st-key-portal_content :is(.pass-stages,.pass-details) {margin:0;padding:0;color:var(--ink);overflow-wrap:anywhere}
+.pass-stages li {
+  list-style:none; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center;
+  gap:6px; font-size:15px; font-weight:600; margin:0; padding:10px 0;
+}
+.pass-stages li+li {border-top:1px solid #142a5b1a}
+.pass-stages li:last-child {padding-bottom:0}
+.pass-stages b {padding:5px 12px;border-radius:24px;font-size:13px;line-height:1.4}
+.pass-stages .waiting {background:#fff1cb;color:#774400}
+.pass-stages .done {background:#cbf3e4;color:#07583e}
+.pass-stages .declined {background:#ffe0e6;color:#96233d}
+.pass-stages .inactive {background:#fff;color:#47556b}
+.pass-details {display:grid; grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}
+.pass-details dt {font-size:13px;color:var(--muted);margin:0 0 3px}
+.pass-details dd {margin:0;font-weight:600;line-height:1.45;white-space:pre-line}
+.st-key-portal_content [data-testid=stExpander] details {
+  overflow:hidden; border:1px solid var(--edge); border-radius:17px;
+}
+.st-key-portal_content [data-testid=stExpander] summary {
+  background:var(--iris); color:var(--ink); padding:16px; min-height:56px; transition:filter .16s;
+}
+.st-key-portal_content [data-testid=stExpander] summary p {font-weight:650; color:var(--ink);overflow-wrap:anywhere}
+.st-key-portal_content [data-testid=stExpander] summary:hover {filter:brightness(.97)}
+.st-key-portal_content :is(.st-key-management_108,.st-key-management_131,.st-key-management_160) summary,
+.st-key-portal_content [class*="st-key-management_"] [data-testid=stExpander] summary {background:var(--mint)}
+.st-key-portal_content :is(.st-key-management_124,.st-key-management_147) summary,
+.st-key-portal_content [data-testid=stExpander] details[open]>summary {background:var(--sky)}
+.st-key-portal_content [data-testid=stForm]:not(.st-key-requisitioner_form *,details *) {
+  border:1px solid var(--edge); border-radius:18px; padding:clamp(14px,3vw,24px);
+  background:linear-gradient(135deg,#227d9b0e,#596fa708);
+}
+.st-key-portal_content :is(.stButton,.stFormSubmitButton,.stDownloadButton) button {
+  border-radius:12px; min-height:44px; font-weight:650;
+}
+.st-key-portal_content :is(button[kind=primary],button[kind=primaryFormSubmit]),
+.st-key-refresh_status button {
+  color:#fff; background:linear-gradient(115deg,#103960,#126784);border:1px solid #164569;
+}
+.st-key-portal_content :is(button[kind=primary],button[kind=primaryFormSubmit]) p,
+.st-key-refresh_status button p {color:white}
+@media(max-width:540px){
+  .pass-details{grid-template-columns:minmax(0,1fr);gap:12px}
+  .pass-stages li{font-size:14px}
+  .pass-stages b{font-size:12px;padding:4px 9px}
+  .st-key-portal_content [data-testid=stExpander] summary{padding:13px}
+}
