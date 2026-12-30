@@ -1,8 +1,0 @@
-node_modules/
-.expo/
-android/
-ios/
-dist/
-*.jks
-*.p12
-*.mobileprovision
