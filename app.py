@@ -871,307 +871,112 @@ def submit_request(row, manager_email):
 # ============================================================
 
 def requisitioner_status_checker():
+    """The dashboard supplies the ID. Only the fallback navigation needs a form."""
+    from html import escape
+    si = st.session_state.get("language") == "සිංහල"
 
-    st.subheader(
-        tr("🔎 Check Gate Pass Status")
-    )
+    def local(en, sinhala):
+        return sinhala if si else en
 
-    st.write(
-        tr("Enter the Request ID you received after submitting "
-        "your vehicle request.")
-    )
-
-    with st.form("status_form", border=False, enter_to_submit=False):
-        request_id = st.text_input(
-            tr("Request ID"),
-            placeholder="Example: VGP-20260821-ABC123",
-            key="requisitioner_status_request_id",
-        ).strip()
-
-        open_from_dashboard = st.session_state.pop("_lookup_once", False)
-        checked = st.form_submit_button(
-            tr("🔎 Check Status"),
-            type="primary",
-            key="check_requisitioner_status",
-        )
-    if checked or open_from_dashboard:
-
+    request_id = st.session_state.get("requisitioner_status_request_id", "").strip().upper()
+    if not request_id or st.session_state.get("_fallback_page"):
+        with st.form("status_form"):
+            number = st.text_input(tr("Request ID"), value=request_id, placeholder="VGP-…")
+            if st.form_submit_button(tr("🔎 Check Status"), type="primary"):
+                request_id = number.strip().upper()
+                st.session_state["requisitioner_status_request_id"] = request_id
         if not request_id:
-
-            st.warning(
-                tr("Please enter your Request ID.")
-            )
-
             return
 
-        rows=db('gate_passes',params={'select':','.join(FIELDS),'request_id':'eq.'+request_id.upper(),
-                                      'requisitioner_email':'eq.'+st.session_state.requisitioner_email})
-        if not rows:
-            st.warning("No matching request for this account.")
-            return
-        row=pd.Series(rows[0],dtype=object)
+    rows = db("gate_passes", params={
+        "select": ",".join(FIELDS), "request_id": "eq." + request_id,
+        "requisitioner_email": "eq." + st.session_state.requisitioner_email,
+    })
+    if not rows:
+        st.warning(local("No matching request for this account. Check the number on the dashboard.",
+                         "මෙම ගිණුමට අදාළ ඉල්ලීමක් හමු නොවීය. පාලක පුවරුවේ අංකය පරීක්ෂා කරන්න."))
+        return
 
-        status = str(
-            row.get(
-                "status",
-                "",
-            )
-        ).strip()
+    row = rows[0]
+    def value(field):
+        return str(row.get(field) or "").strip()
 
-        # ====================================================
-        # GET REAL-TIME VEHICLE STATUS
-        # ====================================================
+    status = value("status")
+    manager, hr = value("manager_decision"), value("hr_decision")
+    rejected = "Rejected" in (manager, hr) or status.startswith("Rejected")
+    completed = status == "Completed"
+    vehicle = get_requisitioner_vehicle_status(row)
+    reached = status in {"Pending Security", "Vehicle Released", "Pending Security Start Mileage Verification",
+                         "Trip In Progress", "Pending Security Verification", "Completed"}
+    stages = [
+        (tr("Department Manager"), manager or "Pending"),
+        (local("Vehicle allocation", "වාහන වෙන් කිරීම"), "Allocated" if value("vehicle_number") else "Pending"),
+        (tr("HR Manager"), hr or "Pending"),
+        (tr("Security"), "Completed" if completed else "Reached" if reached else "Pending"),
+    ]
+    labels = {
+        "Approved": local("Approved", "අනුමතයි"), "Rejected": local("Rejected", "ප්‍රතික්ෂේපයි"),
+        "Pending": local("Pending", "අපේක්ෂිතයි"), "Allocated": local("Allocated", "වෙන් කර ඇත"),
+        "Reached": local("Stage reached", "අදියරට ළඟා වී ඇත"),
+        "Completed": local("Completed", "සම්පූර්ණයි"), "Stopped": local("Stopped", "නවතා ඇත"),
+    }
+    items = []
+    stopped = False
+    for name, state in stages:
+        if state not in labels:
+            state = "Pending"
+        if stopped and state == "Pending":
+            state = "Stopped"
+        stopped |= state == "Rejected"
+        tone = {"Rejected":"declined", "Stopped":"inactive", "Pending":"waiting"}.get(state, "done")
+        items.append(f'<li><span>{escape(name)}</span><b class="{tone}">{labels[state]}</b></li>')
 
-        vehicle_status = (
-            get_requisitioner_vehicle_status(
-                row
-            )
-        )
+    with st.container(key="progress_card"):
+        st.subheader(local("Approval Progress", "අනුමැතියේ ප්‍රගතිය"), anchor=False)
+        st.html('<ol class="pass-stages">' + ''.join(items) + '</ol>')
+        if value("rejection_reason"):
+            st.error(local("Reason · ", "හේතුව · ") + value("rejection_reason"))
 
-        checked_at = (
-            vehicle_status["checked_at"]
-        )
+    with st.container(key="vehicle_card"):
+        st.subheader(local("Vehicle Availability", "වාහන ලබාගත හැකි බව"), anchor=False)
+        if rejected:
+            st.write(local("This request was rejected.", "ඉල්ලීම ප්‍රතික්ෂේප කර ඇත."))
+        elif completed:
+            st.write(local("Trip completed.", "ගමන සම්පූර්ණයි."))
+        else:
+            messages = {
+                "before_departure": "නියමිත පිටත්වීමේ වේලාව තවම පැමිණ නැත.",
+                "error": "ගමන් දිනය හෝ වේලාව පරීක්ෂා කරන්න.",
+                "success": "වාහනය ලබාගත හැකිය.",
+                "warning": "වාහනය තවම නිදහස් කර නැත." if value("vehicle_number") else "තවම වාහනයක් වෙන් කර නැත.",
+            }
+            message = local(vehicle["message"], messages.get(vehicle["type"], vehicle["message"]))
+            st.html('<strong>' + escape(message) + '</strong>')
+            if not si and vehicle.get("detail") and vehicle["type"] != "success":
+                st.html('<div>' + escape(vehicle["detail"].replace("**", "")) + '</div>')
+            elif si and vehicle["type"] == "before_departure":
+                st.write("පිටත්වීම · " + vehicle["departure_dt"].strftime("%Y-%m-%d %H:%M"))
+        st.caption(local("Checked", "පරීක්ෂා කළ වේලාව") + " · " +
+                   vehicle["checked_at"].strftime("%Y-%m-%d %H:%M:%S") + " (Asia/Colombo)")
 
-
-        st.success(
-            f"Request found: **{request_id}**"
-        )
-
-        st.caption(
-            "Status checked at "
-            f"**{checked_at.strftime('%d %b %Y, %H:%M:%S')} "
-            "Sri Lanka time**"
-        )
-
-        st.divider()
-
-        # ====================================================
-        # VEHICLE AVAILABILITY MESSAGE
-        # ====================================================
-
-        st.subheader(
-            tr("🚐 Vehicle Arrival / Availability")
-        )
-
-        status_type = vehicle_status[
-            "type"
+    with st.container(key="details_card"):
+        st.subheader(local("Gate Pass Details", "ගේට් පාස් විස්තර"), anchor=False)
+        empty = local("Not allocated yet", "තවම වෙන් කර නැත")
+        details = [
+            (tr("Request ID"), request_id), (local("Status", "තත්ත්වය"), tr(status)),
+            (tr("Requisitioner"), value("requisitioner_name")), (tr("Department"), value("department")),
+            (tr("Travel date"), value("travel_date")), (local("Vehicle time", "වාහන වේලාව"),
+                                                        value("start_time") + " – " + value("end_time")),
+            (local("Destination", "ගමනාන්තය"), value("destination")), (local("Purpose", "අරමුණ"), value("purpose")),
+            (local("Vehicle", "වාහනය"), value("vehicle_number") or empty),
+            (tr("Driver"), value("driver_name") or empty),
         ]
+        st.html('<dl class="pass-details">' + ''.join(
+            f'<div><dt>{escape(k)}</dt><dd>{escape(v or "—")}</dd></div>' for k,v in details
+        ) + '</dl>')
+    # Clicking the button reruns the script and reads the current record again.
+    st.button(tr("🔄 Refresh data"), key="refresh_status", use_container_width=True)
 
-        if status_type == "success":
-
-            st.success(
-                vehicle_status["message"]
-            )
-
-            st.write(
-                vehicle_status["detail"]
-            )
-
-        elif status_type == "warning":
-
-            st.warning(
-                vehicle_status["message"]
-            )
-
-            st.write(
-                vehicle_status["detail"]
-            )
-
-        elif status_type == "before_departure":
-
-            st.info(
-                vehicle_status["message"]
-            )
-
-            st.write(
-                vehicle_status["detail"]
-            )
-
-        else:
-
-            st.error(
-                vehicle_status["message"]
-            )
-
-            st.write(
-                vehicle_status.get(
-                    "detail",
-                    "",
-                )
-            )
-
-        # ====================================================
-        # REQUEST INFORMATION
-        # ====================================================
-
-        st.divider()
-
-        st.subheader(
-            tr("📋 Gate Pass Details")
-        )
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-
-            st.write(
-                f"**Requisitioner:** "
-                f"{row.get('requisitioner_name', '')}"
-            )
-
-            st.write(
-                f"**Department:** "
-                f"{row.get('department', '')}"
-            )
-
-            st.write(
-                f"**Travel Date:** "
-                f"{row.get('travel_date', '')}"
-            )
-
-            st.write(
-                f"**Destination:** "
-                f"{row.get('destination', '')}"
-            )
-
-            st.write(
-                f"**Purpose:** "
-                f"{row.get('purpose', '')}"
-            )
-
-        with col2:
-
-            st.write(
-                f"**Vehicle:** "
-                f"{row.get('vehicle_number', '') or 'Not allocated yet'}"
-            )
-
-            st.write(
-                f"**Driver:** "
-                f"{row.get('driver_name', '') or 'Not allocated yet'}"
-            )
-
-            st.write(
-                f"**Vehicle Time:** "
-                f"{row.get('start_time', '')} - "
-                f"{row.get('end_time', '')}"
-            )
-
-            st.write(
-                f"**System Status:** "
-                f"{status}"
-            )
-
-        # ====================================================
-        # APPROVAL PROGRESS
-        # ====================================================
-
-        st.divider()
-
-        st.subheader(
-            tr("Approval Progress")
-        )
-
-        manager_decision = str(
-            row.get(
-                "manager_decision",
-                "",
-            )
-        ).strip()
-
-        hr_decision = str(
-            row.get(
-                "hr_decision",
-                "",
-            )
-        ).strip()
-
-        if manager_decision == "Approved":
-
-            st.success(
-                tr("✅ Department Manager: Approved")
-            )
-
-        elif manager_decision == "Rejected":
-
-            st.error(
-                tr("❌ Department Manager: Rejected")
-            )
-
-        else:
-
-            st.info(
-                tr("⏳ Department Manager: Pending")
-            )
-
-        if row.get(
-            "vehicle_number",
-            "",
-        ):
-
-            st.success(
-                tr("✅ Vehicle Allocation: Completed")
-            )
-
-        else:
-
-            st.info(
-                tr("⏳ Vehicle Allocation: Pending")
-            )
-
-        if hr_decision == "Approved":
-
-            st.success(
-                tr("✅ HR Manager: Approved")
-            )
-
-        elif hr_decision == "Rejected":
-
-            st.error(
-                tr("❌ HR Manager: Rejected")
-            )
-
-        else:
-
-            st.info(
-                tr("⏳ HR Manager: Pending")
-            )
-
-        if status in [
-            "Pending Security",
-            "Vehicle Released",
-            "Trip In Progress",
-            "Pending Security Verification",
-            "Completed",
-        ]:
-
-            st.success(
-                tr("✅ Security Stage: Reached")
-            )
-
-        if status == "Completed":
-
-            st.success(
-                tr("🎉 Gate Pass process completed.")
-            )
-
-        rejection_reason = str(
-            row.get(
-                "rejection_reason",
-                "",
-            )
-        ).strip()
-
-        if rejection_reason:
-
-            st.error(
-                f"**Reason:** {rejection_reason}"
-            )
-
-
-# ============================================================
-# EMPLOYEE PORTAL
-# ============================================================
 
 def employee_portal():
 
@@ -1188,10 +993,6 @@ def employee_portal():
             st.rerun()
         return
 
-
-    st.subheader(
-        tr("📝 Submit a New Vehicle Request")
-    )
 
     pending = st.session_state.get("pending_vehicle_request")
     if pending:
@@ -1523,32 +1324,18 @@ def employee_portal():
         submit_request(row, str(manager.get("email", "")).strip())
 
 
-
 # ============================================================
 # DEPARTMENT MANAGER
 # ============================================================
 
 def manager_portal():
 
-    user = st.session_state.get(
-        "user",
-        {},
-    )
 
     username = st.session_state.get(
         "username",
         "",
     )
 
-    st.header(
-        tr("👤 Department Manager")
-    )
-
-    st.caption(
-        f"Department: {user.get('department', '')} | "
-        f"Manager: "
-        f"{user.get('manager_name', username)}"
-    )
 
     dataframe = get_gatepasses()
 
@@ -1588,10 +1375,6 @@ def manager_portal():
 
             with col1:
 
-                st.write(
-                    f"**Department:** "
-                    f"{row.get('department', '')}"
-                )
 
                 st.write(
                     f"**Destination:** "
@@ -1610,10 +1393,6 @@ def manager_portal():
 
             with col2:
 
-                st.write(
-                    f"**Date:** "
-                    f"{row.get('travel_date', '')}"
-                )
 
                 st.write(
                     f"**Requested Vehicle Time:** "
@@ -1742,29 +1521,9 @@ def manager_portal():
 # ============================================================
 
 def vehicle_allocator_portal():
-    management()
-
-    username = st.session_state.get(
-        "username",
-        "",
-    )
-
-    user = st.session_state.get(
-        "user",
-        {},
-    )
-
-    st.header(
-        tr("🚐 Vehicle Allocator")
-    )
-
-    st.caption(
-        f"Vehicle Allocator: "
-        f"{user.get('name', username)}"
-    )
-
     from booking_calendar import booking_calendar
     booking_calendar()
+    management()
 
     dataframe = get_gatepasses()
 
@@ -1787,6 +1546,8 @@ def vehicle_allocator_portal():
             tr("No requests are awaiting vehicle allocation.")
         )
 
+    label = "වෙන් කිරීමට ඇති ඉල්ලීම්" if st.session_state.get("language") == "සිංහල" else "Awaiting allocation"
+    st.subheader(f"{label} · {len(pending)}", anchor=False)
     for _, row in pending.iterrows():
 
         request_id = str(
@@ -1842,10 +1603,6 @@ def vehicle_allocator_portal():
 
             with col1:
 
-                st.write(
-                    f"**Requisitioner:** "
-                    f"{row.get('requisitioner_name', '')}"
-                )
 
                 st.write(
                     f"**Department:** "
@@ -1869,10 +1626,6 @@ def vehicle_allocator_portal():
 
             with col2:
 
-                st.write(
-                    f"**Travel Date:** "
-                    f"{row.get('travel_date', '')}"
-                )
 
                 st.write(
                     f"**Requested Vehicle Time:** "
@@ -1987,12 +1740,6 @@ def vehicle_allocator_portal():
 
                 continue
 
-            st.info(
-                f"Employee requested: "
-                f"**{requested_start_dt.strftime('%H:%M')} - "
-                f"{calculated_end_dt.strftime('%H:%M')}**"
-            )
-
             vehicle_labels = [
                 (
                     f"{v['vehicle_number']} — "
@@ -2019,23 +1766,6 @@ def vehicle_allocator_portal():
                 selected_vehicle[
                     "vehicle_number"
                 ]
-            )
-
-            selected_driver = (
-                vehicle_driver(
-                    selected_vehicle_number
-                )
-                or {}
-            )
-
-            st.info(
-                f"**Vehicle:** "
-                f"{selected_vehicle_number}\n\n"
-                f"**Fixed Driver:** "
-                f"{selected_driver.get('driver_name', '') or selected_driver.get('driver_username', '')}\n\n"
-                f"**Confirmed Time:** "
-                f"{allocator_start_dt.strftime('%H:%M')} - "
-                f"{allocator_end_dt.strftime('%H:%M')}"
             )
 
             with st.form(f"allocate_form_{request_id}", border=False, enter_to_submit=False):
@@ -2184,9 +1914,6 @@ def hr_portal():
         "",
     )
 
-    st.header(
-        tr("👩‍💼 HR Manager")
-    )
 
     dataframe = get_gatepasses()
 
@@ -2414,16 +2141,10 @@ def hr_portal():
 
                             st.rerun()
 
-    st.divider()
-
-    st.subheader(
-        tr("Recent Vehicle Requests")
-    )
-
-    st.dataframe(
-        dataframe.tail(30),
-        use_container_width=True,
-    )
+    if not pending.empty:
+        label = "වගුවක් ලෙස බලන්න" if st.session_state.get("language") == "සිංහල" else "View requests as a table"
+        with st.expander(label):
+            st.dataframe(dataframe.tail(30), use_container_width=True)
 
 
 # ============================================================
@@ -2437,9 +2158,6 @@ def security_portal():
         "",
     )
 
-    st.header(
-        tr("🛡️ Security")
-    )
 
     dataframe = get_gatepasses()
 
@@ -2483,10 +2201,6 @@ def security_portal():
                 f"{row.get('vehicle_number', '')}"
             ):
 
-                st.write(
-                    f"**Employee:** "
-                    f"{row.get('requisitioner_name', '')}"
-                )
 
                 st.write(
                     f"**Department:** "
@@ -2514,10 +2228,6 @@ def security_portal():
                     f"{row.get('end_time', '')}"
                 )
 
-                st.write(
-                    f"**Vehicle:** "
-                    f"{row.get('vehicle_number', '')}"
-                )
 
                 st.write(
                     f"**Fixed Driver:** "
@@ -2602,15 +2312,6 @@ def security_portal():
                 f"{row.get('driver_name', '')}"
             ):
 
-                st.write(
-                    f"**Vehicle:** "
-                    f"{row.get('vehicle_number', '')}"
-                )
-
-                st.write(
-                    f"**Driver:** "
-                    f"{row.get('driver_name', '')}"
-                )
 
                 st.write(
                     f"**Travel Date:** "
@@ -2686,15 +2387,6 @@ def security_portal():
                 f"{row.get('driver_name', '')}"
             ):
 
-                st.write(
-                    f"**Vehicle:** "
-                    f"{row.get('vehicle_number', '')}"
-                )
-
-                st.write(
-                    f"**Fixed Driver:** "
-                    f"{row.get('driver_name', '')}"
-                )
 
                 st.write(
                     f"**Start Mileage:** "
@@ -2879,7 +2571,6 @@ def odometer_history(records, allow_missing_end_upload=False):
                         st.rerun()
 
 
-
 def driver_portal():
 
     username = st.session_state.get(
@@ -2892,14 +2583,9 @@ def driver_portal():
         {},
     )
 
-    st.header(
-        tr("🚐 Driver Portal")
-    )
 
-    st.caption(
-        f"Driver: "
-        f"{user.get('driver_name', username)}"
-    )
+    if user.get("driver_name") and not st.session_state.get("_employee_identity"):
+        st.caption(user["driver_name"])
 
     dataframe = get_gatepasses()
 
@@ -2968,10 +2654,6 @@ def driver_portal():
             f"{row.get('travel_date', '')}"
         ):
 
-            st.write(
-                f"**Vehicle:** "
-                f"{row.get('vehicle_number', '')}"
-            )
 
             st.write(
                 f"**Destination:** "
@@ -3186,9 +2868,6 @@ def driver_portal():
 
 def admin_portal():
 
-    st.header(
-        tr("⚙️ Administration")
-    )
 
     photo_configuration_status()
     management()
@@ -3446,6 +3125,22 @@ def main():
     fleet.cache_clear()
     schedule.cache_clear()
     section, role = workspace_route()
+    with st.container(key="portal_content"):
+        if section != "status":
+            from html import escape
+            title = {
+                "Employee / Requisitioner": "📝 Submit a New Vehicle Request",
+                "Administration": "User & Role Management",
+            }.get(role, role)
+            if role == "Administration" and st.session_state.get("language") == "සිංහල":
+                title = "පරිශීලක සහ භූමිකා කළමනාකරණය"
+            if st.session_state.get("saved_tracking") and section == "request":
+                title = tr("Requisitioner")
+            st.html(f'<h1 class="portal-title">{escape(tr(title))}</h1>')
+        render_section(section, role, driver_login, manage_accounts)
+
+
+def render_section(section, role, driver_login, manage_accounts):
     if section == "driver_login":
         row = driver_login()
         if row:
@@ -3459,7 +3154,11 @@ def main():
         if units.empty:
             st.info("No active department is assigned to your email.")
             return
-        selected=st.selectbox(tr("Department"),units.department.tolist())
+        if len(units) == 1:
+            selected = units.department.iloc[0]
+            st.caption(selected)
+        else:
+            selected = st.selectbox(tr("Department"), units.department.tolist())
         st.session_state.user=units[units.department==selected].iloc[0].to_dict()
     if role == "Driver":
         drivers = get_drivers()
@@ -3473,15 +3172,6 @@ def main():
         return
     if st.session_state.get("logged_in") and st.session_state.get("role") == role:
         with st.sidebar:
-
-            st.success(
-                f"Logged in: "
-                f"{st.session_state.get('username', '')}"
-            )
-
-            st.write(
-                f"Role: **{role}**"
-            )
 
             if st.button(
                 tr("🔄 Refresh data"),
