@@ -1,3 +1,4 @@
+import VehicleAllocator from "./VehicleAllocator.web";
 import DepartmentManager from "./DepartmentManager.web";
 import { getMyRequests, getRequestById } from "./requestStatus.web";
 import { saveVehicleRequest } from "./submitRequest.web";
@@ -3778,6 +3779,28 @@ export default function App({
     }
 
 
+
+    // LIVE VEHICLE ALLOCATION
+
+    if (screen === "Vehicle Allocator") {
+
+      return (
+
+        <VehicleAllocator
+
+          key={user?.id}
+
+          language={language}
+
+          onCalendar={() => go("Calendar")}
+
+        />
+
+      );
+
+    }
+
+
     const pending = rows.filter(
 
       (row) =>
@@ -4340,137 +4363,35 @@ export default function App({
   // VEHICLE BOOKING CALENDAR
   // ===================================================
 
+
+  // LIVE VEHICLE BOOKING CALENDAR
+
   function renderCalendar() {
 
     if (!showAllocator) {
-      return null;
-    }
 
+      return null;
+
+    }
 
     return (
 
-      <div className="page">
+      <VehicleAllocator
 
-        <div className="section-title">
+        key={"calendar-" + user?.id}
 
-          {t(
-            "Vehicle Booking Calendar",
-            "වාහන වෙන්කිරීම් දින දර්ශනය"
-          )}
+        language={language}
 
-        </div>
+        calendarOnly={true}
 
-
-        {fleet.map((car, index) => {
-
-          const bookings = rows
-
-            .filter(
-
-              (row) =>
-
-                row.car === car &&
-
-                row.step >= 2 &&
-
-                row.step < 8
-
-            )
-
-            .sort((a, b) =>
-
-              (
-                a.date + a.start
-              ).localeCompare(
-
-                b.date + b.start
-
-              )
-
-            );
-
-
-          return (
-
-            <Card
-
-              key={car}
-
-              title={car}
-
-              color={
-
-                ["green", "blue", "purple"][
-                  index % 3
-                ]
-
-              }
-
-            >
-
-              {bookings.length === 0 ? (
-
-                <p>
-
-                  {t(
-                    "No active bookings.",
-                    "සක්‍රිය වෙන්කිරීම් නොමැත."
-                  )}
-
-                </p>
-
-              ) : (
-
-                bookings.map((row) => (
-
-                  <button
-
-                    key={row.id}
-
-                    className="secondary"
-
-                    onClick={() =>
-                      go("Pass", row)
-                    }
-
-                  >
-
-                    {row.date}
-
-                    {" · "}
-
-                    {row.start}
-
-                    {" - "}
-
-                    {row.end}
-
-                    {" · "}
-
-                    {row.id}
-
-                  </button>
-
-                ))
-
-              )}
-
-            </Card>
-
-          );
-
-        })}
-
-      </div>
+      />
 
     );
 
   }
 
 
-  // ===================================================
   // INVALID ACCOUNT PROTECTION
-  // ===================================================
 
   const validRoles = [
 
