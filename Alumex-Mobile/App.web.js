@@ -1,3 +1,4 @@
+import DepartmentManager from "./DepartmentManager.web";
 import { getMyRequests, getRequestById } from "./requestStatus.web";
 import { saveVehicleRequest } from "./submitRequest.web";
 import { getRequestOptions } from "./requestOptions.web";
@@ -3751,6 +3752,26 @@ export default function App({
           )}
 
         </Card>
+
+      );
+
+    }
+
+
+
+    // LIVE DEPARTMENT MANAGER APPROVALS
+
+    if (screen === "Department Manager") {
+
+      return (
+
+        <DepartmentManager
+
+          key={user?.id}
+
+          language={language}
+
+        />
 
       );
 
