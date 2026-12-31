@@ -1,3 +1,4 @@
+import Driver from "./Driver.web";
 import React, {
   useState,
   useEffect,
@@ -1366,37 +1367,8 @@ export default function Login() {
                 !user &&
                 loginType === "driver" && (
 
-                <div>
-
-                  <h2>
-
-                    {t(
-                      "Driver login",
-                      "රියදුරු පිවිසුම"
-                    )}
-
-                  </h2>
-
-                  <p className="login-description">
-
-                    {t(
-                      "Sign in using your assigned driver account.",
-                      "ඔබට ලබා දී ඇති රියදුරු ගිණුම භාවිත කරන්න."
-                    )}
-
-                  </p>
-
-                  <div className="login-info">
-
-                    {t(
-                      "Driver authentication will be connected in the next development stage.",
-                      "රියදුරු පිවිසුම මීළඟ අදියරේදී සම්බන්ධ කෙරේ."
-                    )}
-
-                  </div>
-
-                </div>
-
+                <Driver language={language} setLanguage={setLanguage}
+                  onExit={() => setLoginType("employee")} />
               )}
 
               {/* MESSAGES */}

@@ -1,0 +1,1 @@
+{"private":true,"type":"module","dependencies":{"express":"^5.1.0","pg":"^8.16.0","google-auth-library":"^10.0.0"}}
