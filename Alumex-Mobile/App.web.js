@@ -1,3 +1,4 @@
+import Security from "./Security.web";
 import HRManager from "./HRManager.web";
 import VehicleAllocator from "./VehicleAllocator.web";
 import DepartmentManager from "./DepartmentManager.web";
@@ -3810,6 +3811,26 @@ export default function App({
       return (
 
         <HRManager
+
+          key={user?.id}
+
+          language={language}
+
+        />
+
+      );
+
+    }
+
+
+
+    // LIVE SECURITY GATE OPERATIONS
+
+    if (screen === "Security") {
+
+      return (
+
+        <Security
 
           key={user?.id}
 
