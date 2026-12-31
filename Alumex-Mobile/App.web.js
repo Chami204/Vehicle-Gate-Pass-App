@@ -1,3 +1,4 @@
+import { getMyRequests, getRequestById } from "./requestStatus.web";
 import { saveVehicleRequest } from "./submitRequest.web";
 import { getRequestOptions } from "./requestOptions.web";
 import React, {
@@ -940,6 +941,11 @@ function defaultForm() {
 
 function getStatus(row) {
 
+  if (row.step === null) {
+    return row.status || "Status unavailable";
+  }
+
+
   if (row.step === -1) {
     return "Rejected";
   }
@@ -1790,56 +1796,181 @@ export default function App({
 
   // CHECK GATE PASS STATUS
 
-  function checkStatus(event) {
 
-    event.preventDefault();
+  // LIVE SUPABASE REQUEST STATUS
 
-    if (!showStatus) {
+  const [loadingRequests, setLoadingRequests] =
+    useState(false);
 
-      setError("Access denied.");
+  const [checkingStatus, setCheckingStatus] =
+    useState(false);
 
-      return;
+  const [requestLoadError, setRequestLoadError] =
+    useState("");
 
-    }
+  const listVersion = useRef(0);
 
-    const found = rows.find(
+  const lookupVersion = useRef(0);
 
-      (row) =>
+  async function loadMyRequests() {
 
-        row.id.toUpperCase() ===
+    if (!showStatus || !user?.email) return;
 
-        requestNumber.trim().toUpperCase()
+    const version = ++listVersion.current;
 
-        &&
+    setLoadingRequests(true);
 
-        row.requisitionerEmail ===
-          user?.email
+    setRequestLoadError("");
 
-    );
+    try {
 
-    if (!found) {
+      const records = await getMyRequests();
 
-      setError(
+      if (version !== listVersion.current) return;
+
+      setRows(records);
+
+    } catch (err) {
+
+      if (version !== listVersion.current) return;
+
+      setRequestLoadError(
 
         t(
-          "No matching request found.",
-          "අදාළ ඉල්ලීම හමු නොවීය."
+          "Unable to refresh your requests. Please try again.",
+          "ඉල්ලීම් ලබා ගැනීමට නොහැකි විය. නැවත උත්සාහ කරන්න."
         )
 
       );
 
-      return;
+    } finally {
+
+      if (version === listVersion.current) {
+        setLoadingRequests(false);
+      }
 
     }
 
-    go("Pass", found);
+  }
+
+  React.useEffect(() => {
+
+    if (
+      screen === "Home" &&
+      showStatus &&
+      user?.email
+    ) {
+
+      loadMyRequests();
+
+    }
+
+    return () => {
+      listVersion.current += 1;
+      lookupVersion.current += 1;
+    };
+
+  }, [screen, user?.id, showStatus]);
+
+  React.useEffect(() => {
+
+    setCheckingStatus(false);
+
+    if (screen !== "Home") {
+      setLoadingRequests(false);
+    }
+
+  }, [screen]);
+
+  async function openLiveRequest(
+    requestId,
+    refreshOnly = false
+  ) {
+
+    if (!showStatus || !user?.email) return;
+
+    if (!requestId?.trim()) {
+
+      setError(
+        t(
+          "Please enter your request number.",
+          "කරුණාකර ඉල්ලීම් අංකය ඇතුළත් කරන්න."
+        )
+      );
+
+      return;
+    }
+
+    const version = ++lookupVersion.current;
+
+    setCheckingStatus(true);
+
+    setError("");
+
+    try {
+
+      const record = await getRequestById(
+        requestId
+      );
+
+      if (version !== lookupVersion.current) return;
+
+      listVersion.current += 1;
+      setLoadingRequests(false);
+
+      setRows(previous => [
+
+        record,
+
+        ...previous.filter(
+          row => row.id !== record.id
+        )
+
+      ]);
+
+      setRequestNumber(record.id);
+
+      if (!refreshOnly) {
+
+        go(
+          "Pass",
+          record
+        );
+
+      }
+
+    } catch (err) {
+
+      if (version !== lookupVersion.current) return;
+
+      setError(
+        t(
+          err.message,
+          "ඉල්ලීම සොයාගත නොහැක හෝ දත්ත ලබා ගැනීමට නොහැකි විය."
+        )
+      );
+
+    } finally {
+
+      if (version === lookupVersion.current) {
+
+        setCheckingStatus(false);
+
+      }
+
+    }
 
   }
 
+  async function checkStatus(event) {
 
-  // ===================================================
-  // APPROVAL AND ALLOCATION ACTIONS
-  // ===================================================
+    event.preventDefault();
+
+    await openLiveRequest(
+      requestNumber
+    );
+
+  }
 
   function performAction(reject = false) {
 
@@ -1968,8 +2099,8 @@ export default function App({
 
       (row) =>
 
-        row.requisitionerEmail ===
-        user?.email
+        String(row.requisitionerEmail || "").trim().toLowerCase()
+        === String(user?.email || "").trim().toLowerCase()
 
     );
 
@@ -2123,7 +2254,7 @@ export default function App({
 
                   className="track-button"
 
-                  type="submit"
+                  disabled={checkingStatus} type="submit"
 
                   aria-label="Check status"
 
@@ -2315,23 +2446,86 @@ export default function App({
         </div>
 
 
-        {/* MY REQUESTS */}
+        
+        {/* LIVE MY REQUESTS */}
 
-        {showStatus &&
-          myRequests.length > 0 && (
+        {showStatus && (
 
           <div className="recent">
 
-            <h3>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+                marginBottom: 12
+              }}
+            >
 
-              {t(
-                "My Requests",
-                "මගේ ඉල්ලීම්"
-              )}
+              <h3 style={{ margin: 0 }}>
 
-            </h3>
+                {t(
+                  "My Requests",
+                  "මගේ ඉල්ලීම්"
+                )}
 
-            {myRequests.map((row) => (
+              </h3>
+
+              <button
+                type="button"
+                className="secondary"
+                disabled={
+                  loadingRequests || checkingStatus
+                }
+                onClick={loadMyRequests}
+              >
+
+                {loadingRequests
+
+                  ? t(
+                      "Loading…",
+                      "පූරණය වෙමින්…"
+                    )
+
+                  : t(
+                      "↻ Refresh",
+                      "↻ නැවත ලබාගන්න"
+                    )
+
+                }
+
+              </button>
+
+            </div>
+
+            {requestLoadError && (
+
+              <div className="error">
+
+                {requestLoadError}
+
+              </div>
+
+            )}
+
+            {!loadingRequests &&
+              !requestLoadError &&
+              myRequests.length === 0 && (
+
+              <div className="note">
+
+                {t(
+                  "You have not submitted any vehicle requests yet.",
+                  "ඔබ තවම වාහන ඉල්ලීම් ඉදිරිපත් කර නැත."
+                )}
+
+              </div>
+
+            )}
+
+            {myRequests.map(row => (
 
               <button
 
@@ -2339,25 +2533,70 @@ export default function App({
 
                 className="secondary"
 
+                disabled={checkingStatus}
+
                 onClick={() =>
-                  go("Pass", row)
+                  openLiveRequest(row.id)
                 }
+
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  textAlign: "left",
+                  gap: 10,
+                  padding: 16,
+                  marginBottom: 10
+                }}
 
               >
 
-                {row.id}
+                <span>
 
-                {" · "}
+                  <strong>
+                    {row.id}
+                  </strong>
 
-                {row.destination}
+                  <br />
 
-                {" · "}
+                  <small>
 
-                {translateRole(
-                  getStatus(row)
-                )}
+                    {row.destination}
 
-                {" →"}
+                    {" · "}
+
+                    {row.date}
+
+                  </small>
+
+                </span>
+
+                <span
+
+                  style={{
+
+                    fontWeight: 700,
+
+                    color:
+                      row.step === -1
+                        ? "#b42318"
+                        : row.step === 8
+                        ? "#08794d"
+                        : "#18547c"
+
+                  }}
+
+                >
+
+                  {row.step === null
+                    ? row.status
+                    : translateRole(getStatus(row))}
+
+                  {" →"}
+
+                </span>
 
               </button>
 
@@ -2367,15 +2606,6 @@ export default function App({
 
         )}
 
-
-        <div className="note">
-
-          {t(
-            "Requests are saved in Supabase. Live status retrieval is coming next.",
-            "ඉල්ලීම් දත්ත ගබඩාවේ සුරැකේ."
-          )}
-
-        </div>
 
       </div>
 
@@ -2713,7 +2943,74 @@ export default function App({
 
         >
 
-          {progress.map((name, index) => {
+          
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 10,
+              marginBottom: 18
+            }}
+          >
+
+            <strong>
+              {current.id}
+            </strong>
+
+            {showStatus && current.savedToSupabase && (
+
+              <button
+
+                type="button"
+
+                className="secondary"
+
+                disabled={checkingStatus}
+
+                onClick={() =>
+                  openLiveRequest(
+                    current.id,
+                    true
+                  )
+                }
+
+              >
+
+                {checkingStatus
+                  ? t(
+                      "Checking…",
+                      "පරීක්ෂා කරමින්…"
+                    )
+                  : t(
+                      "↻ Refresh Status",
+                      "↻ තත්ත්වය පරීක්ෂා කරන්න"
+                    )
+                }
+
+              </button>
+
+            )}
+
+          </div>
+
+          {current.step === null && (
+
+            <div className="note">
+
+              {current.status ||
+                t(
+                  "Status unavailable",
+                  "තත්ත්වය ලබාගත නොහැක"
+                )
+              }
+
+            </div>
+
+          )}
+
+          {current.step !== null && progress.map((name, index) => {
 
             let status = t(
               "Pending",
@@ -2868,7 +3165,13 @@ export default function App({
 
                 {" · "}
 
-                {current.to - current.from}
+                {current.distance ??
+                  (
+                    current.to != null &&
+                    current.from != null
+                      ? current.to - current.from
+                      : "—"
+                  )}
 
                 {" km"}
 
@@ -2879,7 +3182,7 @@ export default function App({
           )}
 
 
-          {stages[current.step] &&
+          {!current.savedToSupabase && stages[current.step] &&
 
             permittedRoles[
               stages[current.step]
@@ -2950,7 +3253,7 @@ export default function App({
 
 
           {current.car &&
-            current.step >= 0 && (
+            current.step !== null && current.step >= 0 && (
 
             <p>
 
@@ -2968,7 +3271,7 @@ export default function App({
                     "වාහනය ආපසු පැමිණ ඇත"
                   )
 
-                : current.step >= 6
+                : current.step >= 7
 
                 ? t(
                     "Returned for verification",
@@ -2981,6 +3284,29 @@ export default function App({
                   )}
 
             </p>
+
+          )}
+
+        
+          {current.driver && current.step !== -1 && (
+
+            <div
+              style={{
+                marginTop: 16,
+                fontWeight: 600
+              }}
+            >
+
+              {t(
+                "Assigned Driver",
+                "වෙන් කළ රියදුරු"
+              )}
+
+              {": "}
+
+              {current.driver}
+
+            </div>
 
           )}
 
