@@ -1,3 +1,4 @@
+import { getRequestOptions } from "./requestOptions.web";
 import React, {
   useState,
   useRef,
@@ -919,7 +920,7 @@ function defaultForm() {
 
   return {
 
-    department: "Finance",
+    department: "", plant: "",
 
     destination: "",
 
@@ -1576,6 +1577,58 @@ export default function App({
   // UPDATE REQUEST FORM
   // ===================================================
 
+
+  const [options, setOptions] = useState(null);
+  const [retry, setRetry] = useState(0);
+
+  React.useEffect(() => {
+
+    if (screen !== "Request" || !showRequest) return;
+
+    let active = true;
+
+    setOptions(null);
+
+    getRequestOptions()
+      .then(data => {
+
+        if (!active) return;
+
+        setForm(old => ({
+          ...old,
+
+          department:
+            data.departments.includes(old.department)
+              ? old.department
+              : "",
+
+          plant:
+            data.plants.includes(old.plant)
+              ? old.plant
+              : ""
+        }));
+
+        setOptions(data);
+
+      })
+      .catch(() => {
+
+        if (active) {
+          setOptions({ failed: true });
+        }
+
+      });
+
+    return () => {
+      active = false;
+    };
+
+  }, [screen, showRequest, retry]);
+
+  const validOptions =
+    options?.departments?.includes(form.department)
+    && options?.plants?.includes(form.plant);
+
   function updateForm(key, value) {
 
     setForm((previous) => ({
@@ -1616,6 +1669,9 @@ export default function App({
 
   function submitRequest() {
 
+    if (!validOptions) return;
+
+
     if (!showRequest) {
 
       setError("Access denied.");
@@ -1637,6 +1693,8 @@ export default function App({
       const newRequest = {
 
         ...item,
+
+        plant: form.plant,
 
         requisitionerEmail:
           user?.email || "",
@@ -2308,40 +2366,100 @@ export default function App({
           </div>
 
 
-          <div className="field">
+          
+          {!options ? (
 
-            <label>
-
+            <p role="status">
               {t(
-                "Department",
-                "දෙපාර්තමේන්තුව"
+                "Loading departments and plants…",
+                "දෙපාර්තමේන්තු සහ කර්මාන්තශාලා පූරණය වෙමින් පවතී…"
               )}
+            </p>
 
-            </label>
+          ) : options.failed ||
+              !options.departments.length ||
+              !options.plants.length ? (
 
-            <select
+            <div role="alert">
 
-              value={form.department}
+              <p>
+                {options.failed
+                  ? t(
+                      "Could not load departments and plants.",
+                      "දත්ත ලබා ගැනීමට නොහැකි විය."
+                    )
+                  : t(
+                      "No active departments or plants available. Contact the administrator.",
+                      "සක්‍රිය දෙපාර්තමේන්තු හෝ කර්මාන්තශාලා නොමැත. පරිපාලක අමතන්න."
+                    )
+                }
+              </p>
 
-              onChange={(e) =>
+              <button
+                type="button"
+                onClick={() => setRetry(n => n + 1)}
+              >
+                {t("Retry", "නැවත උත්සාහ කරන්න")}
+              </button>
 
-                updateForm(
+            </div>
+
+          ) : (
+
+            <>
+
+              {[
+                [
                   "department",
-                  e.target.value
-                )
+                  t("Department", "දෙපාර්තමේන්තුව"),
+                  options.departments
+                ],
+                [
+                  "plant",
+                  t("Plant", "කර්මාන්තශාලාව"),
+                  options.plants
+                ]
+              ].map(([key, label, items]) => (
 
-              }
+                <div className="field" key={key}>
 
-            >
+                  <label htmlFor={key}>
+                    {label}
+                  </label>
 
-              <option>Finance</option>
+                  <select
+                    id={key}
+                    required
+                    value={form[key] || ""}
+                    onChange={e =>
+                      updateForm(key, e.target.value)
+                    }
+                  >
 
-              <option>Operations</option>
+                    <option value="">
+                      {t("Select…", "තෝරන්න…")}
+                    </option>
 
-            </select>
+                    {items.map(name => (
 
-          </div>
+                      <option
+                        key={name}
+                        value={name}
+                      >
+                        {name}
+                      </option>
 
+                    ))}
+
+                  </select>
+
+                </div>
+
+              ))}
+
+            </>
+
+          )}
 
           <Field
 
@@ -2452,6 +2570,10 @@ export default function App({
 
             className="primary"
 
+            disabled={!validOptions}
+            style={{
+              opacity: validOptions ? 1 : 0.55
+            }}
             onClick={submitRequest}
 
           >
@@ -2833,6 +2955,17 @@ export default function App({
               )}
 
               value={current.department}
+
+            />
+
+            <Detail
+
+              title={t(
+                "Plant",
+                "කර්මාන්තශාලාව"
+              )}
+
+              value={current.plant}
 
             />
 
@@ -3415,6 +3548,17 @@ export default function App({
               )}
 
               value={current.department}
+
+            />
+
+            <Detail
+
+              title={t(
+                "Plant",
+                "කර්මාන්තශාලාව"
+              )}
+
+              value={current.plant}
 
             />
 
