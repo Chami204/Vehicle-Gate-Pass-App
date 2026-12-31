@@ -1,3 +1,4 @@
+import HRManager from "./HRManager.web";
 import VehicleAllocator from "./VehicleAllocator.web";
 import DepartmentManager from "./DepartmentManager.web";
 import { getMyRequests, getRequestById } from "./requestStatus.web";
@@ -3793,6 +3794,26 @@ export default function App({
           language={language}
 
           onCalendar={() => go("Calendar")}
+
+        />
+
+      );
+
+    }
+
+
+
+    // LIVE HR MANAGER APPROVALS
+
+    if (screen === "HR Manager") {
+
+      return (
+
+        <HRManager
+
+          key={user?.id}
+
+          language={language}
 
         />
 
