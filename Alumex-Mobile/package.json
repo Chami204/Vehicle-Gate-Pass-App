@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@expo/metro-runtime": "~55.0.12",
+    "@supabase/supabase-js": "^2.121.0",
     "expo": "~55.0.0",
     "expo-image-picker": "~55.0.24",
     "react": "19.2.0",

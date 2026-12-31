@@ -6,3 +6,5 @@ dist/
 *.jks
 *.p12
 *.mobileprovision
+
+.env.local

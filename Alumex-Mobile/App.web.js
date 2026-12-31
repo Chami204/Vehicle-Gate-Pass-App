@@ -1,4 +1,13 @@
-import React, { useState } from "react";
+import React, {
+  useState,
+  useRef,
+} from "react";
+
+import { Image } from "react-native";
+
+import {
+  canAccess,
+} from "./roleAccess.web";
 
 const {
   stages,
@@ -11,38 +20,106 @@ const {
 
 const logo = require("./assets/logo.webp");
 
+const logoSource =
+  typeof logo === "number"
+    ? Image.resolveAssetSource(logo).uri
+    : typeof logo === "string"
+    ? logo
+    : logo.default || logo.uri;
+
+
+// =====================================================
+// APPLICATION STYLES
+// =====================================================
+
 const css = `
 
 * {
   box-sizing: border-box;
 }
 
-html, body, #root {
+html,
+body,
+#root {
   margin: 0;
-  min-height: 100%;
+  padding: 0;
+  width: 100%;
+  height: 100%;
   background: #ffffff;
+  overflow: hidden;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont,
-    "Segoe UI", sans-serif;
+  font-family: -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
   color: #102d48;
 }
 
-button, input, select, textarea {
+button,
+input,
+select,
+textarea {
   font-family: inherit;
 }
 
 button {
   cursor: pointer;
+  transition:
+    transform .18s ease,
+    box-shadow .18s ease,
+    background .18s ease;
+}
+
+button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+
+/* MAIN SCROLLING */
+
+.app-scroll {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto !important;
+  overflow-x: hidden;
+  background: #ffffff;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y pinch-zoom;
+  overscroll-behavior-y: contain;
 }
 
 .app {
   width: 100%;
   max-width: 920px;
-  margin: auto;
-  padding: 20px 16px 50px;
+  margin: 0 auto;
+  padding: 20px 16px 90px;
+  min-height: 100%;
 }
+
+.app-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.app-scroll::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.app-scroll::-webkit-scrollbar-thumb {
+  background: #a6c1d4;
+  border-radius: 10px;
+}
+
+.app-scroll::-webkit-scrollbar-thumb:hover {
+  background: #227d9b;
+}
+
+
+/* HEADER */
 
 .header {
   display: flex;
@@ -50,17 +127,21 @@ button {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 25px;
+  background: #ffffff;
 }
 
 .logo {
   width: clamp(100px, 19vw, 145px);
   height: auto;
+  display: block;
 }
 
 .header-buttons {
   display: flex;
-  gap: 8px;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .quiet {
@@ -78,6 +159,60 @@ button {
   background: #dceaf4;
 }
 
+.quiet:active {
+  transform: scale(.96);
+}
+
+
+/* BACK BUTTON */
+
+.back-button {
+  background: #e2f2f1;
+  color: #145c63;
+  border: 1px solid #c8e4e1;
+  border-radius: 10px;
+  font-weight: 650;
+  min-height: 42px;
+  padding: 10px 15px;
+}
+
+.back-button:hover {
+  background: #cce8e5;
+  transform: translateY(-1px);
+}
+
+.back-button:active {
+  transform: scale(.96);
+}
+
+
+/* DASHBOARD BUTTON */
+
+.dashboard-button {
+  background: #e7f3fa;
+  color: #103e60;
+}
+
+.dashboard-button:hover {
+  background: #d1e9f6;
+}
+
+
+/* SIGN OUT BUTTON */
+
+.logout {
+  background: #eef4f8;
+  color: #173e69;
+}
+
+.logout:hover {
+  background: #ffe7eb;
+  color: #96233d;
+}
+
+
+/* DASHBOARD TITLE */
+
 .tag {
   color: #226782;
   font-size: 11px;
@@ -86,17 +221,28 @@ button {
   margin-bottom: 10px;
 }
 
-h1 {
+.app h1 {
   font-size: clamp(28px, 5vw, 48px);
   line-height: 1.1;
   letter-spacing: -.045em;
-  margin: 0 0 24px;
+  margin: 0 0 12px;
   color: #102d48;
 }
 
+.identity {
+  color: #587187;
+  font-size: 14px;
+  margin-bottom: 22px;
+  overflow-wrap: anywhere;
+}
+
+
+/* DASHBOARD TILES */
+
 .grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -114,8 +260,11 @@ h1 {
   gap: 5px;
   color: #102d48;
   overflow: hidden;
-  transition: transform .18s ease,
-              box-shadow .18s ease;
+  min-width: 0;
+
+  transition:
+    transform .18s ease,
+    box-shadow .18s ease;
 }
 
 .tile:hover {
@@ -131,12 +280,16 @@ h1 {
   font-size: clamp(17px, 2.8vw, 26px);
   line-height: 1.15;
   letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+  max-width: 100%;
   z-index: 1;
 }
 
 .tile small {
   font-size: 14px;
   line-height: 1.5;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   z-index: 1;
 }
 
@@ -155,6 +308,13 @@ h1 {
   z-index: 1;
 }
 
+.wide {
+  grid-column: 1 / -1;
+}
+
+
+/* REQUISITIONER BLUE GRADIENT */
+
 .feature {
   background: linear-gradient(
     125deg,
@@ -164,11 +324,13 @@ h1 {
     #243b73,
     #0b344e
   );
+
   background-size: 240% 240%;
   color: white;
   border-color: transparent;
-  animation: gradientMove 9s ease-in-out
-    infinite alternate;
+
+  animation: gradientMove 9s
+    ease-in-out infinite alternate;
 }
 
 .feature::after {
@@ -176,11 +338,13 @@ h1 {
   position: absolute;
   inset: 0 -10% 0 60%;
   transform: skew(-27deg);
+
   background: repeating-linear-gradient(
     90deg,
     transparent 0 10px,
     #ffffff16 10px 13px
   );
+
   pointer-events: none;
 }
 
@@ -188,10 +352,14 @@ h1 {
   from {
     background-position: 0% 50%;
   }
+
   to {
     background-position: 100% 50%;
   }
 }
+
+
+/* DASHBOARD COLOURS */
 
 .tracking {
   background: #e7f3fa;
@@ -245,14 +413,23 @@ h1 {
   border-radius: 10px;
 }
 
+.track-button:hover {
+  background: #126784;
+}
+
+
+/* SECTION HEADINGS */
+
 .section-title {
   position: relative;
+
   background: linear-gradient(
     125deg,
     #092b50,
     #115c83,
     #243b73
   );
+
   color: white;
   border-radius: 20px;
   padding: 24px;
@@ -267,12 +444,18 @@ h1 {
   position: absolute;
   inset: 0 -10% 0 65%;
   transform: skew(-27deg);
+
   background: repeating-linear-gradient(
     90deg,
     transparent 0 10px,
     #ffffff16 10px 13px
   );
+
+  pointer-events: none;
 }
+
+
+/* COLOURFUL CARDS */
 
 .card {
   border-radius: 20px;
@@ -280,6 +463,7 @@ h1 {
   border: 1px solid #cadbe7;
   margin-bottom: 16px;
   box-shadow: 0 5px 16px #1b476908;
+  overflow-wrap: anywhere;
 }
 
 .card h2 {
@@ -309,18 +493,27 @@ h1 {
   background: #ffffff;
 }
 
+.red {
+  background: #ffe7eb;
+}
+
 .form-card {
   background: linear-gradient(
     160deg,
     #f1f7fc,
     #ffffff 260px
   );
+
   border: 1px solid #d4e2ed;
   border-top: 4px solid #227d9b;
 }
 
+
+/* FORM ELEMENTS */
+
 .field {
   margin-bottom: 17px;
+  min-width: 0;
 }
 
 .field label {
@@ -335,12 +528,17 @@ h1 {
 .field select,
 .field textarea {
   width: 100%;
+  min-width: 0;
   padding: 13px;
   border-radius: 12px;
   border: 1px solid #c4d8e2;
   background: #ffffff;
   color: #102d48;
   font-size: 16px;
+}
+
+.field textarea {
+  resize: vertical;
 }
 
 input:focus,
@@ -352,20 +550,26 @@ textarea:focus {
 
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
+
+
+/* BUTTONS */
 
 .primary {
   width: 100%;
   min-height: 48px;
   border: none;
   border-radius: 12px;
+
   background: linear-gradient(
     115deg,
     #103960,
     #126784
   );
+
   color: white;
   font-weight: 700;
   font-size: 15px;
@@ -401,6 +605,10 @@ textarea:focus {
   border: 1px solid #f4bec8;
 }
 
+.danger:hover {
+  background: #ffd0da;
+}
+
 .selected {
   background: #103e60;
   color: white;
@@ -410,10 +618,8 @@ textarea:focus {
   background: #145987;
 }
 
-button:disabled {
-  opacity: .45;
-  cursor: not-allowed;
-}
+
+/* APPROVAL PROGRESS */
 
 .progress-row {
   display: flex;
@@ -456,9 +662,18 @@ button:disabled {
   color: #96233d;
 }
 
+.stopped {
+  background: #ffffff;
+  color: #617384;
+}
+
+
+/* GATE PASS DETAILS */
+
 .details {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
   gap: 18px;
 }
 
@@ -476,9 +691,14 @@ button:disabled {
 
 .error {
   color: #96233d;
+  background: #ffe7eb;
+  border-radius: 10px;
   font-size: 14px;
   font-weight: 600;
-  padding: 8px 0;
+  padding: 12px;
+  margin-top: 10px;
+  margin-bottom: 16px;
+  width: 100%;
 }
 
 .note {
@@ -495,10 +715,21 @@ button:disabled {
   margin-bottom: 5px;
 }
 
+.empty-state {
+  text-align: center;
+  padding: 20px 10px;
+  color: #426079;
+  font-size: 15px;
+}
+
+
+/* ROLE SELECTION BUTTONS */
+
 .role-button {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   text-align: left;
   width: 100%;
   min-height: 68px;
@@ -509,31 +740,43 @@ button:disabled {
   font-weight: 650;
   color: #102d48;
   margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
 
 .role-button:hover {
   filter: brightness(.97);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px #173e6910;
 }
+
+
+/* PAGE ANIMATIONS */
 
 .page {
   animation: arrive .28s ease-out;
 }
 
 @keyframes arrive {
+
   from {
     opacity: 0;
     transform: translateY(7px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
   }
+
 }
+
+
+/* MOBILE RESPONSIVE DESIGN */
 
 @media (max-width: 560px) {
 
   .app {
-    padding: 15px 12px 35px;
+    padding: 15px 12px 100px;
   }
 
   .grid {
@@ -551,7 +794,6 @@ button:disabled {
 
   .tile strong {
     font-size: 17px;
-    overflow-wrap: anywhere;
   }
 
   .icon {
@@ -564,7 +806,7 @@ button:disabled {
 
   .inline input {
     padding: 8px;
-    font-size: 14px;
+    font-size: 16px;
   }
 
   .track-button {
@@ -581,56 +823,121 @@ button:disabled {
     min-height: 125px;
   }
 
-  .header-buttons {
-    gap: 5px;
+  .header {
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
   }
 
-  .quiet {
-    padding: 9px;
+  .header-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .quiet,
+  .back-button {
+    padding: 9px 11px;
     font-size: 13px;
   }
+
+  .logo {
+    width: 105px;
+  }
+
+  .section-title {
+    padding: 20px;
+  }
+
+  .progress-name {
+    font-size: 14px;
+  }
+
+  .badge {
+    font-size: 12px;
+  }
+
+  .identity {
+    font-size: 13px;
+  }
+
 }
 
-@media (max-width: 340px) {
+@media (max-width: 350px) {
+
   .grid,
   .form-grid {
     grid-template-columns: 1fr;
   }
+
+  .header-buttons {
+    justify-content: flex-start;
+  }
+
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   * {
     animation: none !important;
     transition: none !important;
   }
+
 }
 
 `;
 
+
+// =====================================================
+// COMMON FUNCTIONS
+// =====================================================
+
 function tomorrow() {
+
   const d = new Date();
 
   d.setDate(d.getDate() + 1);
 
   return [
+
     d.getFullYear(),
-    String(d.getMonth() + 1).padStart(2, "0"),
-    String(d.getDate()).padStart(2, "0"),
+
+    String(
+      d.getMonth() + 1
+    ).padStart(2, "0"),
+
+    String(
+      d.getDate()
+    ).padStart(2, "0"),
+
   ].join("-");
+
 }
+
 
 function defaultForm() {
+
   return {
+
     department: "Finance",
+
     destination: "",
+
     purpose: "",
+
     date: tomorrow(),
+
     start: "09:00",
+
     end: "11:00",
+
   };
+
 }
 
+
 function getStatus(row) {
+
   if (row.step === -1) {
     return "Rejected";
   }
@@ -640,28 +947,71 @@ function getStatus(row) {
   }
 
   return stages[row.step] || "Pending";
+
 }
 
-function Card({ title, color, children }) {
+
+// =====================================================
+// REUSABLE CARD
+// =====================================================
+
+function Card({
+  title,
+  color = "blue",
+  children,
+}) {
+
   return (
+
     <div className={"card " + color}>
-      {title && <h2>{title}</h2>}
+
+      {title && (
+
+        <h2>{title}</h2>
+
+      )}
+
       {children}
+
     </div>
+
   );
+
 }
+
+
+// =====================================================
+// REUSABLE DETAIL
+// =====================================================
 
 function Detail({ title, value }) {
+
   return (
+
     <div>
-      <div className="detail-label">{title}</div>
+
+      <div className="detail-label">
+
+        {title}
+
+      </div>
 
       <div className="detail-value">
-        {value || "—"}
+
+        {value ?? "—"}
+
       </div>
+
     </div>
+
   );
+
 }
+
+
+// =====================================================
+// REUSABLE INPUT FIELD
+// =====================================================
 
 function Field({
   label,
@@ -669,1096 +1019,3249 @@ function Field({
   onChange,
   type = "text",
 }) {
+
   return (
+
     <div className="field">
-      <label>{label}</label>
+
+      <label>
+
+        {label}
+
+      </label>
 
       <input
+
         type={type}
-        value={value || ""}
-        onChange={(e) => onChange(e.target.value)}
+
+        aria-label={label}
+
+        value={value ?? ""}
+
+        onChange={(e) =>
+          onChange(e.target.value)
+        }
+
       />
+
     </div>
+
   );
+
 }
 
-export default function App() {
-  const [screen, setScreen] = useState("Home");
 
-  const [language, setLanguage] = useState("en");
+// =====================================================
+// MAIN APPLICATION
+// =====================================================
 
-  const [rows, setRows] = useState([]);
+export default function App({
 
-  const [currentId, setCurrentId] = useState("");
+  user,
+
+  role,
+
+  onLogout,
+
+  initialLanguage = "en",
+
+}) {
+
+  // SCROLL POSITION
+
+  const scrollRef = useRef(null);
+
+
+  // NAVIGATION HISTORY
+
+  const navigationHistory = useRef([]);
+
+
+  // APPLICATION STATES
+
+  const [screen, setScreen] =
+    useState("Home");
+
+  const [language, setLanguage] =
+    useState(initialLanguage);
+
+  const [rows, setRows] =
+    useState([]);
+
+  const [currentId, setCurrentId] =
+    useState("");
 
   const [requestNumber, setRequestNumber] =
     useState("");
 
-  const [form, setForm] = useState(defaultForm);
+  const [form, setForm] =
+    useState(defaultForm);
 
-  const [input, setInput] = useState({});
+  const [input, setInput] =
+    useState({});
 
-  const [error, setError] = useState("");
+  const [error, setError] =
+    useState("");
+
+  const [signingOut, setSigningOut] =
+    useState(false);
+
 
   const current = rows.find(
+
     (item) => item.id === currentId
+
   );
 
+
   const t = (english, sinhala) =>
-    language === "si" ? sinhala : english;
 
-  function go(page, row) {
-    if (row) {
-      setCurrentId(row.id);
-    }
+    language === "si"
+      ? sinhala
+      : english;
 
-    setScreen(page);
-    setInput({});
-    setError("");
 
-    window.scrollTo({
-      top: 0,
-      behavior: "smooth",
-    });
+  // ===================================================
+  // USER ROLE PERMISSIONS
+  // ===================================================
+
+  const showRequest =
+    canAccess(role, "request");
+
+  const showStatus =
+    canAccess(role, "status");
+
+  const showManager =
+    canAccess(role, "manager");
+
+  const showAllocator =
+    canAccess(role, "allocator");
+
+  const showHR =
+    canAccess(role, "hr");
+
+  const showSecurity =
+    canAccess(role, "security");
+
+  const showDriver =
+    canAccess(role, "driver");
+
+  const showAdmin =
+    canAccess(role, "admin");
+
+  const showApprovals =
+    showManager ||
+    showAllocator ||
+    showHR;
+
+  const showOperations =
+    showSecurity ||
+    showDriver;
+
+
+  const permittedRoles = {
+
+    "Department Manager":
+      showManager,
+
+    "Vehicle Allocator":
+      showAllocator,
+
+    "HR Manager":
+      showHR,
+
+    Security:
+      showSecurity,
+
+    Driver:
+      showDriver,
+
+    Requisitioner:
+      showRequest,
+
+  };
+
+
+  // ===================================================
+  // LANGUAGE TRANSLATIONS
+  // ===================================================
+
+  function translateRole(value) {
+
+    const translations = {
+
+      Requisitioner:
+        "වාහන ඉල්ලුම්කරු",
+
+      "Department Manager":
+        "දෙපාර්තමේන්තු කළමනාකරු",
+
+      "Vehicle Allocator":
+        "වාහන වෙන් කරන්නා",
+
+      "HR Manager":
+        "මානව සම්පත් කළමනාකරු",
+
+      Security:
+        "ආරක්ෂක අංශය",
+
+      Driver:
+        "රියදුරු",
+
+      Administrator:
+        "පරිපාලක",
+
+      "Approvals & Allocation":
+        "අනුමැති සහ වාහන වෙන් කිරීම",
+
+      "Gate Operations":
+        "ගේට්ටු මෙහෙයුම්",
+
+      "User & Role Management":
+        "පරිශීලක සහ භූමිකා කළමනාකරණය",
+
+      Completed:
+        "සම්පූර්ණයි",
+
+      Rejected:
+        "ප්‍රතික්ෂේපයි",
+
+      Pending:
+        "අපේක්ෂිතයි",
+
+      Approve:
+        "අනුමත කරන්න",
+
+      "Allocate vehicle":
+        "වාහනය වෙන් කරන්න",
+
+      "Release vehicle":
+        "වාහනය නිදහස් කරන්න",
+
+      "Submit start reading":
+        "ආරම්භක දුර ඉදිරිපත් කරන්න",
+
+      "Verify start reading":
+        "ආරම්භක දුර තහවුරු කරන්න",
+
+      "Submit end reading":
+        "අවසන් දුර ඉදිරිපත් කරන්න",
+
+      "Verify and close trip":
+        "තහවුරු කර ගමන අවසන් කරන්න",
+
+    };
+
+    return language === "si"
+
+      ? translations[value] || value
+
+      : value;
+
   }
 
-  function updateForm(key, value) {
-    setForm({
-      ...form,
-      [key]: value,
-    });
 
-    setError("");
+  // ===================================================
+  // CHECK PAGE ACCESS
+  // ===================================================
+
+  function pageAllowed(page, row) {
+
+    const selectedRow = row || current;
+
+    const allowedPages = {
+
+      Home: true,
+
+      Request:
+        showRequest,
+
+      Pass:
+        showStatus ||
+        showSecurity ||
+        showDriver,
+
+      Calendar:
+        showAllocator,
+
+      "Approvals & Allocation":
+        showApprovals,
+
+      "Gate Operations":
+        showOperations,
+
+      "User & Role Management":
+        showAdmin,
+
+      "Department Manager":
+        showManager,
+
+      "Vehicle Allocator":
+        showAllocator,
+
+      "HR Manager":
+        showHR,
+
+      Security:
+        showSecurity,
+
+      Driver:
+        showDriver,
+
+      Action:
+
+        permittedRoles[
+          stages[selectedRow?.step]
+        ] === true,
+
+    };
+
+    return allowedPages[page] === true;
+
   }
 
-  function updateInput(key, value) {
-    setInput({
-      ...input,
-      [key]: value,
+
+  // ===================================================
+  // SCROLL TO POSITION
+  // ===================================================
+
+  function scrollToPosition(position = 0) {
+
+    requestAnimationFrame(() => {
+
+      if (scrollRef.current) {
+
+        scrollRef.current.scrollTo({
+
+          top: position,
+
+          left: 0,
+
+          behavior: "auto",
+
+        });
+
+      }
+
     });
 
-    setError("");
   }
 
-  function submitRequest() {
-    try {
-      const item = create(
-        form,
-        rows.length + 1
+
+  // ===================================================
+  // OPEN A PAGE
+  // ===================================================
+
+  function go(
+    page,
+    row,
+    replace = false
+  ) {
+
+    if (!pageAllowed(page, row)) {
+
+      setError(
+
+        t(
+          "You do not have access to this section.",
+          "මෙම කොටසට ප්‍රවේශ වීමට අවසර නොමැත."
+        )
+
       );
 
-      setRows([item, ...rows]);
-      setRequestNumber(item.id);
+      return;
 
-      go("Pass", item);
-    } catch (err) {
-      setError(err.message);
     }
+
+
+    // CLEAR HISTORY WHEN RETURNING HOME
+
+    if (page === "Home") {
+
+      navigationHistory.current = [];
+
+    } else if (
+
+      !replace &&
+
+      page !== screen
+
+    ) {
+
+      // REMEMBER PREVIOUS PAGE
+
+      navigationHistory.current.push({
+
+        screen: screen,
+
+        currentId: currentId,
+
+        input: { ...input },
+
+        scrollPosition:
+
+          scrollRef.current?.scrollTop || 0,
+
+      });
+
+    }
+
+
+    // PREVENT DUPLICATE HISTORY ENTRIES
+
+    if (replace) {
+
+      const previous =
+
+        navigationHistory.current[
+          navigationHistory.current.length - 1
+        ];
+
+      if (
+
+        previous &&
+
+        previous.screen === page &&
+
+        previous.currentId ===
+          (row?.id || currentId)
+
+      ) {
+
+        navigationHistory.current.pop();
+
+      }
+
+    }
+
+
+    if (row) {
+
+      setCurrentId(row.id);
+
+    }
+
+
+    setScreen(page);
+
+    setInput({});
+
+    setError("");
+
+    scrollToPosition(0);
+
   }
 
+
+  // ===================================================
+  // BACK BUTTON
+  // ===================================================
+
+  function goBack() {
+
+    while (
+      navigationHistory.current.length > 0
+    ) {
+
+      const previous =
+        navigationHistory.current.pop();
+
+      const previousRow = rows.find(
+
+        (item) =>
+          item.id === previous.currentId
+
+      );
+
+      if (
+
+        !pageAllowed(
+          previous.screen,
+          previousRow
+        )
+
+      ) {
+
+        continue;
+
+      }
+
+      if (
+
+        ["Action", "Pass"].includes(
+          previous.screen
+        ) &&
+
+        !previousRow
+
+      ) {
+
+        continue;
+
+      }
+
+      setScreen(previous.screen);
+
+      setCurrentId(previous.currentId);
+
+      setInput(previous.input || {});
+
+      setError("");
+
+      scrollToPosition(
+        previous.scrollPosition || 0
+      );
+
+      return;
+
+    }
+
+    go("Home");
+
+  }
+
+
+  // ===================================================
+  // SIGN OUT
+  // ===================================================
+
+  async function handleLogout() {
+
+    if (signingOut) {
+      return;
+    }
+
+    setSigningOut(true);
+
+    try {
+
+      if (
+        typeof onLogout === "function"
+      ) {
+
+        navigationHistory.current = [];
+
+        await onLogout();
+
+      } else {
+
+        setError(
+
+          "Sign-out function is unavailable."
+
+        );
+
+      }
+
+    } catch (err) {
+
+      setError(
+
+        err.message ||
+
+        "Unable to sign out."
+
+      );
+
+    } finally {
+
+      setSigningOut(false);
+
+    }
+
+  }
+
+
+  // ===================================================
+  // UPDATE REQUEST FORM
+  // ===================================================
+
+  function updateForm(key, value) {
+
+    setForm((previous) => ({
+
+      ...previous,
+
+      [key]: value,
+
+    }));
+
+    setError("");
+
+  }
+
+
+  // ===================================================
+  // UPDATE ACTION FORM
+  // ===================================================
+
+  function updateInput(key, value) {
+
+    setInput((previous) => ({
+
+      ...previous,
+
+      [key]: value,
+
+    }));
+
+    setError("");
+
+  }
+
+
+  // ===================================================
+  // SUBMIT VEHICLE REQUEST
+  // ===================================================
+
+  function submitRequest() {
+
+    if (!showRequest) {
+
+      setError("Access denied.");
+
+      return;
+
+    }
+
+    try {
+
+      const item = create(
+
+        form,
+
+        rows.length + 1
+
+      );
+
+      const newRequest = {
+
+        ...item,
+
+        requisitionerEmail:
+          user?.email || "",
+
+      };
+
+
+      setRows((previous) => [
+
+        newRequest,
+
+        ...previous,
+
+      ]);
+
+
+      setRequestNumber(
+        newRequest.id
+      );
+
+
+      // DO NOT RETURN TO SUBMITTED FORM
+
+      go(
+        "Pass",
+        newRequest,
+        true
+      );
+
+    } catch (err) {
+
+      setError(err.message);
+
+    }
+
+  }
+
+
+  // ===================================================
+  // CHECK GATE PASS STATUS
+  // ===================================================
+
   function checkStatus(event) {
+
     event.preventDefault();
 
+    if (!showStatus) {
+
+      setError("Access denied.");
+
+      return;
+
+    }
+
     const found = rows.find(
+
       (row) =>
+
         row.id.toUpperCase() ===
+
         requestNumber.trim().toUpperCase()
+
+        &&
+
+        row.requisitionerEmail ===
+          user?.email
+
     );
 
     if (!found) {
+
       setError(
+
         t(
           "No matching request found.",
           "අදාළ ඉල්ලීම හමු නොවීය."
         )
+
       );
 
       return;
+
     }
 
     go("Pass", found);
+
   }
+
+
+  // ===================================================
+  // APPROVAL AND ALLOCATION ACTIONS
+  // ===================================================
 
   function performAction(reject = false) {
-    try {
-      const updated = advance(
-        rows,
-        current,
-        input,
-        reject
-      );
 
-      setRows(
-        rows.map((row) =>
-          row.id === current.id
-            ? updated
-            : row
-        )
-      );
-
-      go("Pass", updated);
-    } catch (err) {
-      setError(err.message);
+    if (!current) {
+      return;
     }
+
+    const requiredRole =
+      stages[current.step];
+
+    if (
+
+      permittedRoles[requiredRole] !== true
+
+    ) {
+
+      setError(
+
+        t(
+          "You are not authorized to perform this action.",
+          "මෙම ක්‍රියාව සඳහා ඔබට අවසර නොමැත."
+        )
+
+      );
+
+      return;
+
+    }
+
+    try {
+
+      const updated = advance(
+
+        rows,
+
+        current,
+
+        input,
+
+        reject
+
+      );
+
+      setRows((previous) =>
+
+        previous.map((row) =>
+
+          row.id === current.id
+
+            ? updated
+
+            : row
+
+        )
+
+      );
+
+
+      // DO NOT REOPEN COMPLETED ACTION FORMS
+
+      go(
+        "Pass",
+        updated,
+        true
+      );
+
+    } catch (err) {
+
+      setError(err.message);
+
+    }
+
   }
 
+
+  // ===================================================
+  // MAIN DASHBOARD
+  // ===================================================
+
   function renderDashboard() {
+
+    const approvalRoles = [
+
+      showManager
+        ? "Department Manager"
+        : null,
+
+      showAllocator
+        ? "Vehicle Allocator"
+        : null,
+
+      showHR
+        ? "HR Manager"
+        : null,
+
+    ].filter(Boolean);
+
+
+    const operationRoles = [
+
+      showSecurity
+        ? "Security"
+        : null,
+
+      showDriver
+        ? "Driver"
+        : null,
+
+    ].filter(Boolean);
+
+
+    const myRequests = rows.filter(
+
+      (row) =>
+
+        row.requisitionerEmail ===
+        user?.email
+
+    );
+
+
     return (
+
       <div className="page">
+
         <div className="tag">
+
           {t(
             "EMPLOYEE WORKSPACE",
             "සේවක වැඩ අවකාශය"
           )}
+
         </div>
 
+
         <h1>
+
           {t(
             "Gate pass dashboard",
             "ගේට් පාස් පාලක පුවරුව"
           )}
+
         </h1>
+
+
+        <div className="identity">
+
+          {user?.email || user?.username}
+
+          {" · "}
+
+          {translateRole(role)}
+
+        </div>
+
 
         <div className="grid">
 
+
           {/* REQUISITIONER */}
 
-          <button
-            className="tile feature"
-            onClick={() => {
-              setForm(defaultForm());
-              go("Request");
-            }}
-          >
-            <span className="icon">↗</span>
+          {showRequest && (
 
-            <strong>
-              {t(
-                "Requisitioner",
-                "වාහන ඉල්ලුම්කරු"
-              )}
-            </strong>
+            <button
 
-            <small>
-              {t(
-                "Request a vehicle",
-                "වාහනයක් ඉල්ලන්න"
-              )}
-            </small>
+              className="tile feature"
 
-            <span className="arrow">→</span>
-          </button>
+              onClick={() => {
+
+                setForm(defaultForm());
+
+                go("Request");
+
+              }}
+
+            >
+
+              <span className="icon">
+                ↗
+              </span>
+
+              <strong>
+
+                {t(
+                  "Requisitioner",
+                  "වාහන ඉල්ලුම්කරු"
+                )}
+
+              </strong>
+
+              <small>
+
+                {t(
+                  "Request a vehicle",
+                  "වාහනයක් ඉල්ලන්න"
+                )}
+
+              </small>
+
+              <span className="arrow">
+                →
+              </span>
+
+            </button>
+
+          )}
+
 
           {/* CHECK GATE PASS STATUS */}
 
-          <form
-            className="tile tracking"
-            onSubmit={checkStatus}
-          >
-            <span className="icon">◎</span>
+          {showStatus && (
 
-            <strong>
-              {t(
-                "Check Gate Pass Status",
-                "ගේට් පාස් තත්ත්වය"
-              )}
-            </strong>
+            <form
 
-            <label htmlFor="request-number">
-              {t(
-                "Request number",
-                "ඉල්ලීම් අංකය"
-              )}
-            </label>
+              className="tile tracking"
 
-            <div className="inline">
-              <input
-                id="request-number"
-                placeholder="DEMO-..."
-                value={requestNumber}
-                required
-                onChange={(e) => {
-                  setRequestNumber(
-                    e.target.value
-                  );
+              onSubmit={checkStatus}
 
-                  setError("");
-                }}
-              />
+            >
 
-              <button
-                className="track-button"
-                type="submit"
-                aria-label="Check status"
-              >
-                →
-              </button>
-            </div>
+              <span className="icon">
+                ◎
+              </span>
 
-            {error && (
-              <div className="error">
-                {error}
+              <strong>
+
+                {t(
+                  "Check Gate Pass Status",
+                  "ගේට් පාස් තත්ත්වය"
+                )}
+
+              </strong>
+
+              <label htmlFor="request-number">
+
+                {t(
+                  "Request number",
+                  "ඉල්ලීම් අංකය"
+                )}
+
+              </label>
+
+              <div className="inline">
+
+                <input
+
+                  id="request-number"
+
+                  placeholder="DEMO-..."
+
+                  value={requestNumber}
+
+                  required
+
+                  onChange={(e) => {
+
+                    setRequestNumber(
+                      e.target.value
+                    );
+
+                    setError("");
+
+                  }}
+
+                />
+
+                <button
+
+                  className="track-button"
+
+                  type="submit"
+
+                  aria-label="Check status"
+
+                >
+                  →
+                </button>
+
               </div>
-            )}
-          </form>
 
-          {/* APPROVALS */}
+            </form>
 
-          <button
-            className="tile approvals"
-            onClick={() =>
-              go("Approvals & Allocation")
-            }
-          >
-            <span className="icon">✓</span>
+          )}
 
-            <strong>
-              {t(
-                "Approvals & Allocation",
-                "අනුමැති සහ වාහන වෙන් කිරීම"
-              )}
-            </strong>
 
-            <small>
-              {t(
-                "Department Manager · Vehicle Allocator · HR Manager",
-                "දෙපාර්තමේන්තු කළමනාකරු · වාහන වෙන් කරන්නා · මානව සම්පත් කළමනාකරු"
-              )}
-            </small>
+          {/* APPROVALS AND ALLOCATION */}
 
-            <span className="arrow">→</span>
-          </button>
+          {showApprovals && (
+
+            <button
+
+              className={
+
+                "tile approvals" +
+
+                (!showOperations
+                  ? " wide"
+                  : "")
+
+              }
+
+              onClick={() => {
+
+                if (
+                  approvalRoles.length === 1
+                ) {
+
+                  go(approvalRoles[0]);
+
+                } else {
+
+                  go("Approvals & Allocation");
+
+                }
+
+              }}
+
+            >
+
+              <span className="icon">
+                ✓
+              </span>
+
+              <strong>
+
+                {t(
+                  "Approvals & Allocation",
+                  "අනුමැති සහ වාහන වෙන් කිරීම"
+                )}
+
+              </strong>
+
+              <small>
+
+                {approvalRoles
+                  .map(translateRole)
+                  .join(" · ")}
+
+              </small>
+
+              <span className="arrow">
+                →
+              </span>
+
+            </button>
+
+          )}
+
 
           {/* GATE OPERATIONS */}
 
-          <button
-            className="tile operations"
-            onClick={() =>
-              go("Gate Operations")
-            }
-          >
-            <span className="icon">⇄</span>
+          {showOperations && (
 
-            <strong>
-              {t(
-                "Gate Operations",
-                "ගේට්ටු මෙහෙයුම්"
-              )}
-            </strong>
+            <button
 
-            <small>
-              {t(
-                "Security · Driver",
-                "ආරක්ෂක අංශය · රියදුරු"
-              )}
-            </small>
+              className={
 
-            <span className="arrow">→</span>
-          </button>
+                "tile operations" +
 
-          {/* ADMINISTRATOR */}
+                (!showApprovals
+                  ? " wide"
+                  : "")
 
-          <button
-            className="tile admin"
-            onClick={() =>
-              go("User & Role Management")
-            }
-          >
-            <span className="icon">⚙</span>
+              }
 
-            <strong>
-              {t(
-                "User & Role Management",
-                "පරිශීලක සහ භූමිකා කළමනාකරණය"
-              )}
-            </strong>
+              onClick={() => {
 
-            <small>
-              {t(
-                "Administrator",
-                "පරිපාලක"
-              )}
-            </small>
+                if (
+                  operationRoles.length === 1
+                ) {
 
-            <span className="arrow">→</span>
-          </button>
+                  go(operationRoles[0]);
+
+                } else {
+
+                  go("Gate Operations");
+
+                }
+
+              }}
+
+            >
+
+              <span className="icon">
+                ⇄
+              </span>
+
+              <strong>
+
+                {t(
+                  "Gate Operations",
+                  "ගේට්ටු මෙහෙයුම්"
+                )}
+
+              </strong>
+
+              <small>
+
+                {operationRoles
+                  .map(translateRole)
+                  .join(" · ")}
+
+              </small>
+
+              <span className="arrow">
+                →
+              </span>
+
+            </button>
+
+          )}
+
+
+          {/* USER AND ROLE MANAGEMENT */}
+
+          {showAdmin && (
+
+            <button
+
+              className="tile admin"
+
+              onClick={() =>
+
+                go("User & Role Management")
+
+              }
+
+            >
+
+              <span className="icon">
+                ⚙
+              </span>
+
+              <strong>
+
+                {t(
+                  "User & Role Management",
+                  "පරිශීලක සහ භූමිකා කළමනාකරණය"
+                )}
+
+              </strong>
+
+              <small>
+
+                {t(
+                  "Administrator",
+                  "පරිපාලක"
+                )}
+
+              </small>
+
+              <span className="arrow">
+                →
+              </span>
+
+            </button>
+
+          )}
+
         </div>
 
-        {rows.length > 0 && (
+
+        {/* MY REQUESTS */}
+
+        {showStatus &&
+          myRequests.length > 0 && (
+
           <div className="recent">
+
             <h3>
+
               {t(
                 "My Requests",
                 "මගේ ඉල්ලීම්"
               )}
+
             </h3>
 
-            {rows.map((row) => (
+            {myRequests.map((row) => (
+
               <button
+
                 key={row.id}
+
                 className="secondary"
-                onClick={() => go("Pass", row)}
+
+                onClick={() =>
+                  go("Pass", row)
+                }
+
               >
-                {row.id} · {row.destination}
+
+                {row.id}
+
                 {" · "}
-                {getStatus(row)} →
+
+                {row.destination}
+
+                {" · "}
+
+                {translateRole(
+                  getStatus(row)
+                )}
+
+                {" →"}
+
               </button>
+
             ))}
+
           </div>
+
         )}
 
+
         <div className="note">
+
           {t(
-            "Preview · Sample data resets on refresh",
-            "පෙරදසුන · නැවුම් කළ විට ආදර්ශ දත්ත මැකේ"
+            "Preview · Vehicle requests are temporary and reset on refresh.",
+            "පෙරදසුන · නැවුම් කළ විට ආදර්ශ ඉල්ලීම් මැකේ."
           )}
+
         </div>
+
       </div>
+
     );
+
   }
 
+
+  // ===================================================
+  // REQUISITIONER PAGE
+  // ===================================================
+
   function renderRequestForm() {
+
     return (
+
       <div className="page">
 
         <div className="section-title">
+
           {t(
             "Submit a New Vehicle Request",
             "නව වාහන ඉල්ලීමක් ඉදිරිපත් කරන්න"
           )}
+
         </div>
+
 
         <Card color="form-card">
 
           <div className="field">
+
             <label>
+
+              {t(
+                "Employee Email",
+                "සේවක විද්‍යුත් තැපෑල"
+              )}
+
+            </label>
+
+            <input
+
+              value={user?.email || ""}
+
+              readOnly
+
+              style={{
+                background: "#eef4f8",
+              }}
+
+            />
+
+          </div>
+
+
+          <div className="field">
+
+            <label>
+
               {t(
                 "Department",
                 "දෙපාර්තමේන්තුව"
               )}
+
             </label>
 
             <select
+
               value={form.department}
+
               onChange={(e) =>
+
                 updateForm(
                   "department",
                   e.target.value
                 )
+
               }
+
             >
+
               <option>Finance</option>
+
               <option>Operations</option>
+
             </select>
+
           </div>
 
+
           <Field
+
             label={t(
               "Destination",
               "ගමනාන්තය"
             )}
+
             value={form.destination}
+
             onChange={(v) =>
               updateForm("destination", v)
             }
+
           />
 
+
           <div className="field">
+
             <label>
-              {t("Purpose", "අරමුණ")}
+
+              {t(
+                "Purpose",
+                "අරමුණ"
+              )}
+
             </label>
 
             <textarea
+
               rows={3}
+
               value={form.purpose}
+
               onChange={(e) =>
+
                 updateForm(
                   "purpose",
                   e.target.value
                 )
+
               }
+
             />
+
           </div>
 
+
           <Field
+
             type="date"
+
             label={t(
               "Travel Date",
               "ගමන් දිනය"
             )}
+
             value={form.date}
+
             onChange={(v) =>
               updateForm("date", v)
             }
+
           />
+
 
           <div className="form-grid">
 
             <Field
+
               type="time"
+
               label={t(
                 "Departure Time",
                 "පිටත්වීමේ වේලාව"
               )}
+
               value={form.start}
+
               onChange={(v) =>
                 updateForm("start", v)
               }
+
             />
 
+
             <Field
+
               type="time"
+
               label={t(
                 "Return Time",
                 "ආපසු පැමිණීමේ වේලාව"
               )}
+
               value={form.end}
+
               onChange={(v) =>
                 updateForm("end", v)
               }
+
             />
 
           </div>
 
-          {error && (
-            <div className="error">
-              {error}
-            </div>
-          )}
 
           <button
+
             className="primary"
+
             onClick={submitRequest}
+
           >
+
             {t(
               "Submit Request",
               "ඉල්ලීම ඉදිරිපත් කරන්න"
             )}
+
           </button>
+
         </Card>
+
       </div>
+
     );
+
   }
 
+
+  // ===================================================
+  // CHECK GATE PASS STATUS PAGE
+  // ===================================================
+
   function renderPass() {
-    if (!current) return null;
+
+    if (!current) {
+      return null;
+    }
 
     const progress = [
-      "Department Manager",
-      "Vehicle Allocation",
-      "HR Manager",
-      "Security",
+
+      t(
+        "Department Manager",
+        "දෙපාර්තමේන්තු කළමනාකරු"
+      ),
+
+      t(
+        "Vehicle Allocation",
+        "වාහන වෙන් කිරීම"
+      ),
+
+      t(
+        "HR Manager",
+        "මානව සම්පත් කළමනාකරු"
+      ),
+
+      t(
+        "Security",
+        "ආරක්ෂක අංශය"
+      ),
+
     ];
 
+
     return (
+
       <div className="page">
+
 
         {/* APPROVAL PROGRESS */}
 
         <Card
+
           title={t(
             "Approval Progress",
             "අනුමැතියේ ප්‍රගතිය"
           )}
+
           color="purple"
+
         >
+
           {progress.map((name, index) => {
-            let status = "Pending";
+
+            let status = t(
+              "Pending",
+              "අපේක්ෂිතයි"
+            );
+
             let badge = "pending";
 
+
             if (current.step === -1) {
+
               if (
                 index < current.rejectedAt
               ) {
-                status = "Approved";
+
+                status =
+                  index === 1
+
+                    ? t(
+                        "Allocated",
+                        "වෙන් කර ඇත"
+                      )
+
+                    : t(
+                        "Approved",
+                        "අනුමතයි"
+                      );
+
                 badge = "approved";
+
               } else if (
+
                 index === current.rejectedAt
+
               ) {
-                status = "Rejected";
+
+                status = t(
+                  "Rejected",
+                  "ප්‍රතික්ෂේපයි"
+                );
+
                 badge = "rejected";
+
               } else {
-                status = "Stopped";
+
+                status = t(
+                  "Stopped",
+                  "නවතා ඇත"
+                );
+
+                badge = "stopped";
+
               }
+
             } else if (
+
               index < current.step
+
             ) {
-              status =
-                index === 1
-                  ? "Allocated"
-                  : index === 3
-                  ? "Released"
-                  : "Approved";
+
+              if (index === 1) {
+
+                status = t(
+                  "Allocated",
+                  "වෙන් කර ඇත"
+                );
+
+              } else if (index === 3) {
+
+                status = t(
+                  "Released",
+                  "නිදහස් කර ඇත"
+                );
+
+              } else {
+
+                status = t(
+                  "Approved",
+                  "අනුමතයි"
+                );
+
+              }
 
               badge = "approved";
+
             }
 
+
             return (
+
               <div
+
                 className="progress-row"
+
                 key={name}
+
               >
+
                 <span className="progress-name">
+
                   {name}
+
                 </span>
 
                 <span
-                  className={"badge " + badge}
+
+                  className={
+                    "badge " + badge
+                  }
+
                 >
+
                   {status}
+
                 </span>
+
               </div>
+
             );
+
           })}
 
+
           {current.reason && (
-            <p className="error">
+
+            <div className="error">
+
+              {t(
+                "Reason",
+                "හේතුව"
+              )}
+
+              {": "}
+
               {current.reason}
-            </p>
+
+            </div>
+
           )}
+
 
           {current.step === 8 && (
+
             <p>
+
               <strong>
-                Trip completed ·{" "}
-                {current.to - current.from} km
+
+                {t(
+                  "Trip completed",
+                  "ගමන සම්පූර්ණයි"
+                )}
+
+                {" · "}
+
+                {current.to - current.from}
+
+                {" km"}
+
               </strong>
+
             </p>
+
           )}
 
-          {stages[current.step] && (
-            <button
-              className="primary"
-              onClick={() =>
-                go("Action", current)
-              }
-            >
-              Continue as{" "}
-              {getStatus(current)} →
-            </button>
-          )}
+
+          {stages[current.step] &&
+
+            permittedRoles[
+              stages[current.step]
+            ] === true && (
+
+              <button
+
+                className="primary"
+
+                onClick={() =>
+                  go("Action", current)
+                }
+
+              >
+
+                {t(
+                  "Continue as",
+                  "ඉදිරියට යන්න"
+                )}
+
+                {" "}
+
+                {translateRole(
+                  getStatus(current)
+                )}
+
+                {" →"}
+
+              </button>
+
+            )}
+
         </Card>
+
 
         {/* VEHICLE AVAILABILITY */}
 
         <Card
+
           title={t(
             "Vehicle Availability",
             "වාහන ලබාගත හැකි බව"
           )}
+
           color="green"
+
         >
+
           <strong>
+
             {current.step === -1
-              ? "Request rejected"
+
+              ? t(
+                  "Request rejected",
+                  "ඉල්ලීම ප්‍රතික්ෂේප කර ඇත"
+                )
+
               : !current.car
-              ? "Vehicle not allocated yet"
+
+              ? t(
+                  "Vehicle not allocated yet",
+                  "තවම වාහනයක් වෙන් කර නැත"
+                )
+
               : current.car}
+
           </strong>
+
 
           {current.car &&
             current.step >= 0 && (
-              <p>
-                {current.step < 4
-                  ? "Awaiting vehicle release"
-                  : current.step === 8
-                  ? "Vehicle returned"
-                  : current.step >= 6
-                  ? "Returned for verification"
-                  : "Vehicle released"}
-              </p>
-            )}
+
+            <p>
+
+              {current.step < 4
+
+                ? t(
+                    "Awaiting vehicle release",
+                    "වාහනය නිදහස් කිරීමට බලාපොරොත්තුවෙන්"
+                  )
+
+                : current.step === 8
+
+                ? t(
+                    "Vehicle returned",
+                    "වාහනය ආපසු පැමිණ ඇත"
+                  )
+
+                : current.step >= 6
+
+                ? t(
+                    "Returned for verification",
+                    "තහවුරු කිරීම සඳහා ආපසු පැමිණ ඇත"
+                  )
+
+                : t(
+                    "Vehicle released",
+                    "වාහනය නිදහස් කර ඇත"
+                  )}
+
+            </p>
+
+          )}
+
         </Card>
+
 
         {/* GATE PASS DETAILS */}
 
         <Card
+
           title={t(
             "Gate Pass Details",
             "ගේට් පාස් විස්තර"
           )}
+
           color="blue"
+
         >
+
           <div className="details">
 
             <Detail
-              title="Request ID"
+
+              title={t(
+                "Request ID",
+                "ඉල්ලීම් අංකය"
+              )}
+
               value={current.id}
+
             />
 
             <Detail
-              title="Department"
+
+              title={t(
+                "Department",
+                "දෙපාර්තමේන්තුව"
+              )}
+
               value={current.department}
+
             />
 
             <Detail
-              title="Destination"
+
+              title={t(
+                "Destination",
+                "ගමනාන්තය"
+              )}
+
               value={current.destination}
+
             />
 
             <Detail
-              title="Purpose"
+
+              title={t(
+                "Purpose",
+                "අරමුණ"
+              )}
+
               value={current.purpose}
+
             />
 
             <Detail
-              title="Travel Date"
+
+              title={t(
+                "Travel Date",
+                "ගමන් දිනය"
+              )}
+
               value={current.date}
+
             />
 
             <Detail
-              title="Vehicle Time"
+
+              title={t(
+                "Vehicle Time",
+                "වාහන වේලාව"
+              )}
+
               value={
+
                 current.start +
+
                 " - " +
+
                 current.end
+
               }
+
             />
 
             <Detail
-              title="Vehicle"
+
+              title={t(
+                "Vehicle",
+                "වාහනය"
+              )}
+
               value={
+
                 current.car ||
-                "Not allocated yet"
+
+                t(
+                  "Not allocated yet",
+                  "තවම වෙන් කර නැත"
+                )
+
               }
+
             />
 
             <Detail
-              title="Current Stage"
-              value={getStatus(current)}
+
+              title={t(
+                "Current Stage",
+                "වත්මන් අදියර"
+              )}
+
+              value={
+
+                translateRole(
+                  getStatus(current)
+                )
+
+              }
+
             />
+
+
+            {current.from != null && (
+
+              <Detail
+
+                title={t(
+                  "Starting Mileage",
+                  "ආරම්භක දුර"
+                )}
+
+                value={
+                  current.from + " km"
+                }
+
+              />
+
+            )}
+
+
+            {current.to != null && (
+
+              <Detail
+
+                title={t(
+                  "Ending Mileage",
+                  "අවසන් දුර"
+                )}
+
+                value={
+                  current.to + " km"
+                }
+
+              />
+
+            )}
+
           </div>
+
         </Card>
+
       </div>
+
     );
+
   }
 
+
+  // ===================================================
+  // ROLE SELECTION MENU
+  // ===================================================
+
   function renderRoleMenu() {
+
     let roles = [];
 
+
     if (
+
       screen === "Approvals & Allocation"
+
     ) {
+
       roles = [
+
         "Department Manager",
+
         "Vehicle Allocator",
+
         "HR Manager",
-      ];
+
+      ].filter(
+
+        (name) =>
+          permittedRoles[name] === true
+
+      );
+
     }
+
 
     if (screen === "Gate Operations") {
-      roles = ["Security", "Driver"];
+
+      roles = [
+
+        "Security",
+
+        "Driver",
+
+      ].filter(
+
+        (name) =>
+          permittedRoles[name] === true
+
+      );
+
     }
 
-    if (
-      screen === "User & Role Management"
-    ) {
-      roles = [
-        "Requisitioner",
-        "Department Manager",
-        "Vehicle Allocator",
-        "HR Manager",
-        "Security",
-        "Driver",
-      ];
-    }
 
     return (
+
       <div className="page">
 
         <div className="section-title">
-          {screen}
+
+          {translateRole(screen)}
+
         </div>
 
-        {screen ===
-          "User & Role Management" && (
-          <p className="note">
-            Sample role preview. Live account
-            management will be connected to
-            Supabase.
-          </p>
-        )}
 
-        {roles.map((role, index) => (
+        {roles.map((roleName, index) => (
+
           <button
-            key={role}
+
+            key={roleName}
+
             className={
+
               "role-button " +
+
               ["blue", "purple", "green"][
                 index % 3
               ]
+
             }
-            onClick={() => {
-              if (role === "Requisitioner") {
-                setForm(defaultForm());
-                go("Request");
-              } else {
-                go(role);
-              }
-            }}
+
+            onClick={() =>
+              go(roleName)
+            }
+
           >
-            <span>{role}</span>
-            <span>→</span>
+
+            <span>
+
+              {translateRole(roleName)}
+
+            </span>
+
+            <span>
+              →
+            </span>
+
           </button>
+
         ))}
+
       </div>
+
     );
+
   }
+
+
+  // ===================================================
+  // ADMINISTRATOR PAGE
+  // ===================================================
+
+  function renderAdministration() {
+
+    if (!showAdmin) {
+      return null;
+    }
+
+
+    return (
+
+      <div className="page">
+
+        <div className="section-title">
+
+          {t(
+            "User & Role Management",
+            "පරිශීලක සහ භූමිකා කළමනාකරණය"
+          )}
+
+        </div>
+
+
+        <Card
+
+          color="blue"
+
+          title={t(
+            "Employee Accounts",
+            "සේවක ගිණුම්"
+          )}
+
+        >
+
+          <div className="note">
+
+            {t(
+              "Live employee management will be connected to Supabase.",
+              "සේවක ගිණුම් කළමනාකරණය Supabase සමඟ සම්බන්ධ කිරීමට නියමිතය."
+            )}
+
+          </div>
+
+        </Card>
+
+
+        <Card
+
+          color="green"
+
+          title={t(
+            "Driver Accounts",
+            "රියදුරු ගිණුම්"
+          )}
+
+        >
+
+          <div className="note">
+
+            {t(
+              "Driver registration and password management are pending integration.",
+              "රියදුරු ලියාපදිංචිය සහ මුරපද කළමනාකරණය සම්බන්ධ කිරීමට නියමිතය."
+            )}
+
+          </div>
+
+        </Card>
+
+
+        <Card
+
+          color="purple"
+
+          title={t(
+            "Available Roles",
+            "පවතින භූමිකා"
+          )}
+
+        >
+
+          {[
+
+            "Requisitioner",
+
+            "Department Manager",
+
+            "Vehicle Allocator",
+
+            "HR Manager",
+
+            "Security",
+
+            "Driver",
+
+            "Administrator",
+
+          ].map((name) => (
+
+            <div
+
+              key={name}
+
+              className="progress-row"
+
+            >
+
+              <span className="progress-name">
+
+                {translateRole(name)}
+
+              </span>
+
+            </div>
+
+          ))}
+
+        </Card>
+
+      </div>
+
+    );
+
+  }
+
+
+  // ===================================================
+  // INDIVIDUAL ROLE PAGES
+  // ===================================================
 
   function renderRolePage() {
+
+    if (
+
+      permittedRoles[screen] !== true
+
+    ) {
+
+      return (
+
+        <Card color="red">
+
+          {t(
+            "Access denied.",
+            "ප්‍රවේශය ප්‍රතික්ෂේප කර ඇත."
+          )}
+
+        </Card>
+
+      );
+
+    }
+
+
     const pending = rows.filter(
-      (row) => stages[row.step] === screen
+
+      (row) =>
+        stages[row.step] === screen
+
     );
 
+
     return (
+
       <div className="page">
 
         <div className="section-title">
-          {screen}
+
+          {translateRole(screen)}
+
         </div>
 
-        {screen === "Vehicle Allocator" && (
-          <button
-            className="role-button green"
-            onClick={() => go("Calendar")}
-          >
-            <span>
-              Vehicle Booking Calendar
-            </span>
-            <span>→</span>
-          </button>
-        )}
+
+        {screen === "Vehicle Allocator" &&
+
+          showAllocator && (
+
+            <button
+
+              className="role-button green"
+
+              onClick={() =>
+                go("Calendar")
+              }
+
+            >
+
+              <span>
+
+                {t(
+                  "Vehicle Booking Calendar",
+                  "වාහන වෙන්කිරීම් දින දර්ශනය"
+                )}
+
+              </span>
+
+              <span>
+                →
+              </span>
+
+            </button>
+
+          )}
+
 
         {pending.length === 0 && (
+
           <Card color="blue">
-            No pending requests.
+
+            <div className="empty-state">
+
+              {t(
+                "No pending requests.",
+                "පොරොත්තුවෙන් ඇති ඉල්ලීම් නොමැත."
+              )}
+
+            </div>
+
           </Card>
+
         )}
 
+
         {pending.map((row) => (
+
           <button
+
             key={row.id}
+
             className="role-button purple"
-            onClick={() => go("Action", row)}
+
+            onClick={() =>
+              go("Action", row)
+            }
+
           >
+
             <span>
-              {row.id} · {row.destination}
+
+              {row.id}
+
+              {" · "}
+
+              {row.destination}
+
+              {" · "}
+
+              {row.date}
+
             </span>
 
-            <span>→</span>
+            <span>
+              →
+            </span>
+
           </button>
+
         ))}
+
       </div>
+
     );
+
   }
 
+
+  // ===================================================
+  // APPROVE, REJECT, ALLOCATE AND VERIFY
+  // ===================================================
+
   function renderAction() {
-    if (!current) return null;
+
+    if (!current) {
+      return null;
+    }
+
+
+    if (
+
+      permittedRoles[
+        stages[current.step]
+      ] !== true
+
+    ) {
+
+      return (
+
+        <Card color="red">
+
+          {t(
+            "Access denied.",
+            "ප්‍රවේශය ප්‍රතික්ෂේප කර ඇත."
+          )}
+
+        </Card>
+
+      );
+
+    }
+
 
     return (
+
       <div className="page">
 
         <div className="section-title">
-          {getStatus(current)}
+
+          {translateRole(
+            getStatus(current)
+          )}
+
         </div>
+
 
         <Card color="blue">
 
           <div className="details">
 
             <Detail
-              title="Request ID"
+
+              title={t(
+                "Request ID",
+                "ඉල්ලීම් අංකය"
+              )}
+
               value={current.id}
+
             />
 
             <Detail
-              title="Department"
+
+              title={t(
+                "Department",
+                "දෙපාර්තමේන්තුව"
+              )}
+
               value={current.department}
+
             />
 
             <Detail
-              title="Destination"
+
+              title={t(
+                "Destination",
+                "ගමනාන්තය"
+              )}
+
               value={current.destination}
+
             />
 
             <Detail
-              title="Purpose"
+
+              title={t(
+                "Purpose",
+                "අරමුණ"
+              )}
+
               value={current.purpose}
+
             />
 
             <Detail
-              title="Travel Date"
+
+              title={t(
+                "Travel Date",
+                "ගමන් දිනය"
+              )}
+
               value={current.date}
+
             />
 
             <Detail
-              title="Time"
+
+              title={t(
+                "Time",
+                "වේලාව"
+              )}
+
               value={
+
                 current.start +
+
                 " - " +
+
                 current.end
+
               }
+
             />
 
           </div>
 
-          {current.car && (
-            <p>
-              <strong>
-                {current.car}
-              </strong>
-            </p>
-          )}
+        </Card>
 
-          {current.step === 1 &&
-            fleet.map((car) => {
+
+        {/* VEHICLE ALLOCATION */}
+
+        {current.step === 1 && (
+
+          <Card
+
+            color="green"
+
+            title={t(
+              "Allocate Vehicle",
+              "වාහනය වෙන් කරන්න"
+            )}
+
+          >
+
+            {fleet.map((car) => {
+
               const unavailable = busy(
+
                 rows,
+
                 current,
+
                 car
+
               );
 
+
               return (
+
                 <button
+
                   key={car}
+
                   disabled={unavailable}
+
                   className={
+
                     "secondary " +
+
                     (input.car === car
                       ? "selected"
                       : "")
+
                   }
+
                   onClick={() =>
+
                     updateInput("car", car)
+
                   }
+
                 >
+
                   {car}
+
                   {unavailable
-                    ? " · Booked"
+
+                    ? t(
+                        " · Booked",
+                        " · වෙන් කර ඇත"
+                      )
+
                     : ""}
+
                 </button>
+
               );
+
             })}
 
-          {current.from != null && (
-            <p>
-              Starting mileage:{" "}
-              {current.from} km
-            </p>
-          )}
+          </Card>
 
-          {current.to != null && (
-            <p>
-              Ending mileage:{" "}
-              {current.to} km
-            </p>
-          )}
+        )}
 
-          {[4, 6].includes(current.step) && (
+
+        {/* ALLOCATED VEHICLE */}
+
+        {current.car && (
+
+          <Card
+
+            color="green"
+
+            title={t(
+              "Allocated Vehicle",
+              "වෙන් කළ වාහනය"
+            )}
+
+          >
+
+            <strong>
+
+              {current.car}
+
+            </strong>
+
+          </Card>
+
+        )}
+
+
+        {/* ODOMETER INFORMATION */}
+
+        {(current.from != null ||
+
+          current.to != null) && (
+
+          <Card
+
+            color="purple"
+
+            title={t(
+              "Odometer Details",
+              "ධාවන දුර විස්තර"
+            )}
+
+          >
+
+            <div className="details">
+
+              {current.from != null && (
+
+                <Detail
+
+                  title={t(
+                    "Starting Mileage",
+                    "ආරම්භක දුර"
+                  )}
+
+                  value={
+                    current.from + " km"
+                  }
+
+                />
+
+              )}
+
+
+              {current.to != null && (
+
+                <Detail
+
+                  title={t(
+                    "Ending Mileage",
+                    "අවසන් දුර"
+                  )}
+
+                  value={
+                    current.to + " km"
+                  }
+
+                />
+
+              )}
+
+
+              {current.from != null &&
+
+                current.to != null && (
+
+                  <Detail
+
+                    title={t(
+                      "Distance Travelled",
+                      "ගමන් කළ දුර"
+                    )}
+
+                    value={
+
+                      (current.to -
+                        current.from) +
+
+                      " km"
+
+                    }
+
+                  />
+
+                )}
+
+            </div>
+
+          </Card>
+
+        )}
+
+
+        {/* ACTION FORM */}
+
+        <Card color="white">
+
+          {[4, 6].includes(
+            current.step
+          ) && (
+
             <Field
+
               type="number"
-              label="Odometer reading (km)"
+
+              label={t(
+                "Odometer reading (km)",
+                "ධාවන දුර (කි.මී.)"
+              )}
+
               value={input.km}
+
               onChange={(v) =>
                 updateInput("km", v)
               }
+
             />
+
           )}
 
-          {[0, 2].includes(current.step) && (
+
+          {[0, 2].includes(
+            current.step
+          ) && (
+
             <div className="field">
+
               <label>
-                Remarks / rejection reason
+
+                {t(
+                  "Remarks / rejection reason",
+                  "සටහන් / ප්‍රතික්ෂේප කිරීමට හේතුව"
+                )}
+
               </label>
 
               <textarea
+
                 rows={3}
-                value={input.reason || ""}
+
+                value={
+                  input.reason || ""
+                }
+
                 onChange={(e) =>
+
                   updateInput(
                     "reason",
                     e.target.value
                   )
+
                 }
+
               />
+
             </div>
+
           )}
 
-          {error && (
-            <div className="error">
-              {error}
-            </div>
-          )}
 
           <button
+
             className="primary"
+
             onClick={() =>
               performAction(false)
             }
+
           >
-            {actions[current.step]}
+
+            {translateRole(
+              actions[current.step]
+            )}
+
           </button>
 
-          {[0, 2].includes(current.step) && (
+
+          {[0, 2].includes(
+            current.step
+          ) && (
+
             <button
+
               className="secondary danger"
+
               onClick={() =>
                 performAction(true)
               }
+
             >
-              Reject Request
+
+              {t(
+                "Reject Request",
+                "ඉල්ලීම ප්‍රතික්ෂේප කරන්න"
+              )}
+
             </button>
+
           )}
 
-          <button
-            className="secondary"
-            onClick={() =>
-              go("Pass", current)
-            }
-          >
-            Back to Progress
-          </button>
         </Card>
+
       </div>
+
     );
+
   }
 
+
+  // ===================================================
+  // VEHICLE BOOKING CALENDAR
+  // ===================================================
+
   function renderCalendar() {
+
+    if (!showAllocator) {
+      return null;
+    }
+
+
     return (
+
       <div className="page">
 
         <div className="section-title">
-          Vehicle Booking Calendar
+
+          {t(
+            "Vehicle Booking Calendar",
+            "වාහන වෙන්කිරීම් දින දර්ශනය"
+          )}
+
         </div>
 
+
         {fleet.map((car, index) => {
+
           const bookings = rows
+
             .filter(
+
               (row) =>
+
                 row.car === car &&
+
                 row.step >= 2 &&
+
                 row.step < 8
+
             )
+
             .sort((a, b) =>
-              (a.date + a.start).localeCompare(
+
+              (
+                a.date + a.start
+              ).localeCompare(
+
                 b.date + b.start
+
               )
+
             );
 
+
           return (
+
             <Card
+
               key={car}
+
               title={car}
+
               color={
+
                 ["green", "blue", "purple"][
                   index % 3
                 ]
+
               }
+
             >
+
               {bookings.length === 0 ? (
-                <p>No active bookings</p>
+
+                <p>
+
+                  {t(
+                    "No active bookings.",
+                    "සක්‍රිය වෙන්කිරීම් නොමැත."
+                  )}
+
+                </p>
+
               ) : (
+
                 bookings.map((row) => (
+
                   <button
+
                     key={row.id}
+
                     className="secondary"
+
                     onClick={() =>
                       go("Pass", row)
                     }
+
                   >
-                    {row.date} · {row.start}
+
+                    {row.date}
+
+                    {" · "}
+
+                    {row.start}
+
                     {" - "}
-                    {row.end} · {row.id}
+
+                    {row.end}
+
+                    {" · "}
+
+                    {row.id}
+
                   </button>
+
                 ))
+
               )}
+
             </Card>
+
           );
+
         })}
+
       </div>
+
     );
+
   }
 
-  return (
-    <>
-      <style>{css}</style>
 
-      <div className="app">
+  // ===================================================
+  // INVALID ACCOUNT PROTECTION
+  // ===================================================
 
-        <header className="header">
+  const validRoles = [
 
-          <img
-            className="logo"
-            src={
-              typeof logo === "number"
-                ? require("react-native")
-                    .Image.resolveAssetSource(logo)
-                    .uri
-                : typeof logo === "string"
-                ? logo
-                : logo.default || logo.uri
-            }
-            alt="Alumex"
-          />
+    "Requisitioner",
 
-          <div className="header-buttons">
+    "Department Manager",
 
-            <button
-              className="quiet"
-              onClick={() =>
-                setLanguage(
-                  language === "en"
-                    ? "si"
-                    : "en"
-                )
-              }
+    "Vehicle Allocator",
+
+    "HR Manager",
+
+    "Security",
+
+    "Driver",
+
+    "Administrator",
+
+  ];
+
+
+  if (
+
+    !user ||
+
+    !role ||
+
+    !validRoles.includes(role)
+
+  ) {
+
+    return (
+
+      <>
+
+        <style>{css}</style>
+
+        <div className="app-scroll">
+
+          <div className="app">
+
+            <Card
+
+              title={t(
+                "Access unavailable",
+                "ප්‍රවේශය ලබාගත නොහැක"
+              )}
+
+              color="red"
+
             >
-              {language === "en"
-                ? "සිංහල"
-                : "English"}
-            </button>
 
-            {screen !== "Home" && (
-              <button
-                className="quiet"
-                onClick={() => go("Home")}
-              >
+              <p>
+
                 {t(
-                  "Dashboard",
-                  "පාලක පුවරුව"
+                  "Please sign in again to access your dashboard.",
+                  "පාලක පුවරුවට පිවිසීමට නැවත පුරනය වන්න."
                 )}
+
+              </p>
+
+              <button
+
+                className="primary"
+
+                onClick={handleLogout}
+
+              >
+
+                {t(
+                  "Sign out",
+                  "පිටවන්න"
+                )}
+
               </button>
-            )}
+
+            </Card>
 
           </div>
-        </header>
 
-        {screen === "Home" &&
-          renderDashboard()}
+        </div>
 
-        {screen === "Request" &&
-          renderRequestForm()}
+      </>
 
-        {screen === "Pass" &&
-          renderPass()}
+    );
 
-        {screen === "Action" &&
-          renderAction()}
+  }
 
-        {screen === "Calendar" &&
-          renderCalendar()}
 
-        {[
-          "Approvals & Allocation",
-          "Gate Operations",
-          "User & Role Management",
-        ].includes(screen) &&
-          renderRoleMenu()}
+  // ===================================================
+  // FINAL APPLICATION DISPLAY
+  // ===================================================
 
-        {stages.includes(screen) &&
-          renderRolePage()}
+  return (
+
+    <>
+
+      <style>{css}</style>
+
+
+      <div
+
+        className="app-scroll"
+
+        ref={scrollRef}
+
+      >
+
+        <div className="app">
+
+
+          {/* APPLICATION HEADER */}
+
+          <header className="header">
+
+            <img
+
+              className="logo"
+
+              src={logoSource}
+
+              alt="Alumex"
+
+            />
+
+
+            <div className="header-buttons">
+
+
+              {/* LANGUAGE BUTTON */}
+
+              <button
+
+                className="quiet"
+
+                onClick={() =>
+
+                  setLanguage(
+
+                    language === "en"
+
+                      ? "si"
+
+                      : "en"
+
+                  )
+
+                }
+
+              >
+
+                {language === "en"
+
+                  ? "සිංහල"
+
+                  : "English"}
+
+              </button>
+
+
+              {/* BACK BUTTON */}
+
+              {screen !== "Home" && (
+
+                <button
+
+                  className="quiet back-button"
+
+                  onClick={goBack}
+
+                >
+
+                  {t(
+                    "← Back",
+                    "← ආපසු"
+                  )}
+
+                </button>
+
+              )}
+
+
+              {/* DASHBOARD BUTTON */}
+
+              {screen !== "Home" && (
+
+                <button
+
+                  className="quiet dashboard-button"
+
+                  onClick={() =>
+                    go("Home")
+                  }
+
+                >
+
+                  {t(
+                    "Dashboard",
+                    "පාලක පුවරුව"
+                  )}
+
+                </button>
+
+              )}
+
+
+              {/* SIGN OUT BUTTON */}
+
+              <button
+
+                className="quiet logout"
+
+                disabled={signingOut}
+
+                onClick={handleLogout}
+
+              >
+
+                {signingOut
+
+                  ? t(
+                      "Signing out...",
+                      "පිටවෙමින්..."
+                    )
+
+                  : t(
+                      "Sign out",
+                      "පිටවන්න"
+                    )}
+
+              </button>
+
+            </div>
+
+          </header>
+
+
+          {/* ERROR MESSAGES */}
+
+          {error && (
+
+            <div
+
+              className="error"
+
+              role="alert"
+
+            >
+
+              {error}
+
+            </div>
+
+          )}
+
+
+          {/* MAIN DASHBOARD */}
+
+          {screen === "Home" &&
+
+            renderDashboard()}
+
+
+          {/* REQUISITIONER */}
+
+          {screen === "Request" &&
+
+            showRequest &&
+
+            renderRequestForm()}
+
+
+          {/* CHECK GATE PASS STATUS */}
+
+          {screen === "Pass" &&
+
+            (
+
+              showStatus ||
+
+              showSecurity ||
+
+              showDriver
+
+            ) &&
+
+            renderPass()}
+
+
+          {/* APPROVAL ACTIONS */}
+
+          {screen === "Action" &&
+
+            renderAction()}
+
+
+          {/* VEHICLE CALENDAR */}
+
+          {screen === "Calendar" &&
+
+            showAllocator &&
+
+            renderCalendar()}
+
+
+          {/* APPROVALS MENU */}
+
+          {screen ===
+            "Approvals & Allocation" &&
+
+            showApprovals &&
+
+            renderRoleMenu()}
+
+
+          {/* OPERATIONS MENU */}
+
+          {screen === "Gate Operations" &&
+
+            showOperations &&
+
+            renderRoleMenu()}
+
+
+          {/* ADMINISTRATOR */}
+
+          {screen ===
+            "User & Role Management" &&
+
+            showAdmin &&
+
+            renderAdministration()}
+
+
+          {/* INDIVIDUAL ROLE PAGES */}
+
+          {stages.includes(screen) &&
+
+            permittedRoles[screen] === true &&
+
+            renderRolePage()}
+
+
+        </div>
 
       </div>
+
     </>
+
   );
+
 }
