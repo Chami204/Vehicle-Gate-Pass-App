@@ -1,3 +1,4 @@
+import { saveVehicleRequest } from "./submitRequest.web";
 import { getRequestOptions } from "./requestOptions.web";
 import React, {
   useState,
@@ -1667,56 +1668,100 @@ export default function App({
   // SUBMIT VEHICLE REQUEST
   // ===================================================
 
-  function submitRequest() {
 
-    if (!validOptions) return;
+  const [submitting, setSubmitting] = useState(false);
 
+  const submissionRef = useRef(null);
+
+  const submissionLock = useRef(false);
+
+  async function submitRequest() {
+
+    if (submissionLock.current) return;
 
     if (!showRequest) {
-
       setError("Access denied.");
+      return;
+    }
+
+    if (!validOptions) {
+
+      setError(
+        t(
+          "Please select a department and plant.",
+          "කරුණාකර දෙපාර්තමේන්තුව සහ කර්මාන්තශාලාව තෝරන්න."
+        )
+      );
 
       return;
-
     }
+
+    submissionLock.current = true;
+    setSubmitting(true);
+    setError("");
 
     try {
 
       const item = create(
-
         form,
-
         rows.length + 1
+      );
 
+      const fingerprint = JSON.stringify(form);
+
+      if (
+        !submissionRef.current ||
+        submissionRef.current.fingerprint !== fingerprint
+      ) {
+
+        submissionRef.current = {
+          id: crypto.randomUUID(),
+          fingerprint
+        };
+
+      }
+
+      const saved = await saveVehicleRequest(
+        form,
+        submissionRef.current.id
       );
 
       const newRequest = {
 
         ...item,
 
+        id: saved.request_id,
+
         plant: form.plant,
 
         requisitionerEmail:
           user?.email || "",
 
+        step: 0,
+
+        savedToSupabase: true,
+
+        status: "Pending Department Manager",
+
       };
 
-
-      setRows((previous) => [
+      setRows(previous => [
 
         newRequest,
 
-        ...previous,
+        ...previous.filter(
+          row => row.id !== newRequest.id
+        )
 
       ]);
-
 
       setRequestNumber(
         newRequest.id
       );
 
+      submissionRef.current = null;
 
-      // DO NOT RETURN TO SUBMITTED FORM
+      setForm(defaultForm());
 
       go(
         "Pass",
@@ -1726,16 +1771,24 @@ export default function App({
 
     } catch (err) {
 
-      setError(err.message);
+      setError(
+        err.message ||
+        t(
+          "Unable to save your request.",
+          "ඉල්ලීම සුරැකීමට නොහැකි විය."
+        )
+      );
+
+    } finally {
+
+      submissionLock.current = false;
+      setSubmitting(false);
 
     }
 
   }
 
-
-  // ===================================================
   // CHECK GATE PASS STATUS
-  // ===================================================
 
   function checkStatus(event) {
 
@@ -1789,6 +1842,19 @@ export default function App({
   // ===================================================
 
   function performAction(reject = false) {
+
+    if (current?.savedToSupabase) {
+
+      setError(
+        t(
+          "Live approval processing is not connected yet.",
+          "අනුමැතිය ලබාදීම තවම සම්බන්ධ කර නොමැත."
+        )
+      );
+
+      return;
+    }
+
 
     if (!current) {
       return;
@@ -2035,7 +2101,7 @@ export default function App({
 
                   id="request-number"
 
-                  placeholder="DEMO-..."
+                  placeholder="VGP-..."
 
                   value={requestNumber}
 
@@ -2305,8 +2371,8 @@ export default function App({
         <div className="note">
 
           {t(
-            "Preview · Vehicle requests are temporary and reset on refresh.",
-            "පෙරදසුන · නැවුම් කළ විට ආදර්ශ ඉල්ලීම් මැකේ."
+            "Requests are saved in Supabase. Live status retrieval is coming next.",
+            "ඉල්ලීම් දත්ත ගබඩාවේ සුරැකේ."
           )}
 
         </div>
@@ -2570,17 +2636,17 @@ export default function App({
 
             className="primary"
 
-            disabled={!validOptions}
+            disabled={!validOptions || submitting}
             style={{
-              opacity: validOptions ? 1 : 0.55
+              opacity: validOptions && !submitting ? 1 : 0.55
             }}
             onClick={submitRequest}
 
           >
 
             {t(
-              "Submit Request",
-              "ඉල්ලීම ඉදිරිපත් කරන්න"
+              submitting ? "Submitting…" : "Submit Request",
+              submitting ? "ඉදිරිපත් කරමින්…" : "ඉල්ලීම ඉදිරිපත් කරන්න"
             )}
 
           </button>
